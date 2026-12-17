@@ -1,55 +1,201 @@
-# WaterBonia — real hardware controller
+<p><img src="assets/images/waterbonia-logo.svg" alt="WaterBonia, Smart Water Dispenser" width="360"></p>
 
-WaterBonia is the existing PHP/PDO/MySQL application with an authenticated ESP32 timer controller. The Execution Portal remains at `/WaterBonia/pages/dispense.php`; administrative monitoring remains at `/WaterBonia/pages/dashboard.php`.
+# WaterBonia: An Automatic Web and Sensor-Based Water Dispensing System
 
-The application now supports **real hardware only**. Browser simulation, its controls and switch, and simulated activity storage have been removed. Historical database records are preserved.
+WaterBonia is an IoT water dispenser. The user chooses **Cup** or **Tumbler** on a website, places a container, and taps **Dispense Water**. An IR sensor checks that the container is there, an ESP32 runs the pump, and the pump stops by itself.
 
-## Current hardware model
+Final project for **IT 114 – Advanced Human Computer Interaction**, Caraga State University – Cabadbaran Campus.
 
-ESP32 + IR container sensor + relay + 5V pump. There is no flow, volume, reservoir-level, load-cell, or battery measurement in the new protocol. Cup 250 mL and Tumbler 500 mL are nominal labels. Settings store experimentally calibrated runtime in seconds; default zero disables the preset. The firmware hard maximum is 30 seconds.
+| | |
+|---|---|
+| **Section** | BSIT4-IBMD4 |
+| **Members** | Edrian C. Prones, Francine Kaye P. Bayang, Jan Michael Angelu M. Bustillo |
+| **Instructor** | Rexon L. Timbal |
+| **Figma design** | [Open in Figma](https://www.figma.com/make/yAx0sSvpL7qjvXzvCF7VoY/WaterBonia--An-Automatic-Web--and-Sensor-Based-Water-Dispensing-System) |
 
-The browser sends a CSRF-protected request to PHP. PHP checks the CSRF-protected browser session, assigned device, configured time preset, fresh heartbeat and IR report, and absence of conflicting operations. The entire application is account-free: dispensing, dashboard, settings, devices and alerts need no human account. CSRF and device-token authentication remain active. The ESP32 polls with a device token, independently validates the command and local IR signal, and controls its relay with a local safety task. Only explicit firmware results finalize an operation. A browser countdown never controls or proves completion.
+<img src="docs/images/machine.jpg" alt="The finished WaterBonia machine with a cup under the spout" width="320">
 
-## Setup and operating guide
+## Features
 
-Read [the implementation and commissioning report](docs/timer-hardware-integration.md) before applying the migration or uploading firmware. **The local database was backed up and migrated, and the user uploaded the new firmware to the ESP32 through COM7.** Wi-Fi authentication, live IR status on the website, active-LOW relay behavior and idle pump-OFF were confirmed during commissioning. Device result records show completed timed operations and a local container-removal stop. No exact water volume has been verified.
+- Choose Cup (250 mL) or Tumbler (500 mL) on a phone or computer
+- Container detection before and during dispensing
+- Automatic stop when the set time ends or when the container is removed
+- Live device status and dispensing progress
+- Dashboard, activity logs, alerts and analytics
+- Pump calibration that computes the pump time from the amount in mL
 
-1. XAMPP Apache/MySQL and the live baseline schema were verified; the live database backup and timer migration are complete.
-2. Do not reapply the timer migration on this installation. For another existing installation, verify prerequisites and apply it once after a backup; never re-import the base schema over user data.
-3. Register the actual device and generate a device token through Devices. Set `portal_device_id` to that device's ID in Settings.
-4. Confirm wiring/polarity and safe power regulation. Configure `esp32/WaterBoniaTimer/config.local.h` using its example. Pins and LAN address have no assumed defaults.
-5. Compile the new Arduino sketch for ESP32 Dev Module. Upload only after hardware verification and supervised commissioning. COM7 is the user's reported programming port, not the network destination.
-6. Open the Execution Portal directly; no sign-in is needed to dispense. System configuration also works without sign-in. The local runtime settings are Cup **10 seconds** and Tumbler **20 seconds**, as requested. These database values are not exported to Git; fresh installations default both durations to zero until configured. Neither preset proves a measured water volume.
+## How it works
 
-The earlier `esp32/src` tree is preserved as legacy source; it expects different hardware and is **not the firmware for this timer integration**. Use `esp32/WaterBoniaTimer/WaterBoniaTimer.ino`.
+```mermaid
+flowchart LR
+    U[User] <--> W[PHP website]
+    W <--> D[(MySQL)]
+    W <-->|Wi-Fi, HTTP| E[ESP32]
+    S[IR sensor] --> E
+    E --> R[Relay]
+    R --> P[Water pump]
+```
 
-## Timer alignment revision
+1. The user chooses a container and taps **Dispense Water**.
+2. The website checks the device and saves the order in the database.
+3. The ESP32 gets the order over Wi-Fi and checks the IR sensor again.
+4. The ESP32 turns on the relay and the pump, and runs its own timer.
+5. The pump stops when the time ends or the container is removed. It can never run longer than 30 seconds.
+6. The ESP32 reports the result, and the website shows it and saves it in the logs.
 
-The timer-2.1 revision adds explicit controller readiness, consistent fresh/unknown monitoring, configured versus reported pump times, and historical labels for retained water measurements. Settings expose the active timer controls; obsolete tank/timeout controls remain only in the database. Help describes button-requested timed dispensing.
+The timer and safety stop run inside the ESP32, so the pump still stops if the Wi-Fi is lost.
 
-Back up an existing installation, then apply `database/controller_readiness_migration.sql` once after the timer migration. Deploy the revised backend and upload the timer-2.1 sketch through Arduino IDE using the existing private configuration. The assistant does not upload firmware. Older firmware can continue reporting IR presence, but cannot authorize a new operation because it does not report controller readiness. Missing, stale, locked, or recovery-pending readiness blocks new requests. A healthy IR reading remains visible separately.
+## Hardware
 
-The local Cup 10-second and Tumbler 20-second presets are unchanged by this revision. Compiling and isolated tests do not prove physical operation of the revised firmware; verify the uploaded version, idle pump OFF, fresh readiness, timed stop and container-removal stop under supervision.
+| Component | Qty | Purpose |
+|---|---|---|
+| ESP32 board (30-pin, USB-C) | 1 | Main controller with Wi-Fi |
+| IR sensor module | 1 | Detects the cup or tumbler |
+| 5V relay module | 1 | Switches the pump on and off |
+| Mini water pump | 1 | Moves water to the container |
+| 5V power module | 1 | Gives 5V to the pump |
+| 9V battery | 1 | Power source of the power module |
+| Clear tube | 1 | Carries water to the spout |
+| Machine case | 1 | Holds all parts, 12 in × 8.4 in |
 
-## Validation
+The ESP32, IR sensor and relay are powered through USB-C. The pump has its own power and never takes power from an ESP32 pin.
+
+<img src="docs/images/hardware-parts.jpg" alt="Electronic parts laid out: battery, power module, ESP32, IR sensor, relay, pump and tube" width="640">
+
+### Wiring
+
+| Part and pin | Connects to |
+|---|---|
+| IR sensor OUT | ESP32 GPIO 18 (LOW means a container is detected) |
+| IR sensor VCC, GND | ESP32 3V3, GND |
+| Relay IN | ESP32 GPIO 23 (LOW turns the relay on) |
+| Relay VCC, GND | ESP32 VIN (5V), GND |
+| Power module +5V | Relay COM |
+| Relay NO | Pump positive (+) |
+| Pump negative (−) | Power module GND |
+| Relay NC | Not connected |
+
+We simulated the circuit in Wokwi before building the hardware. In the simulation, a motion sensor stands in for the IR sensor and an LED stands in for the pump.
+
+<img src="docs/images/wokwi-simulation.png" alt="Wokwi simulation of the ESP32, sensor, relay and LEDs" width="640">
+
+## User interface
+
+### Figma design
+
+Our first interface design, made before building the system:
+
+![Figma design of the Dispense Water page](docs/images/figma-design.jpg)
+
+### Final website
+
+The screenshots use sample data.
+
+| Choose a container | Place the container |
+|---|---|
+| ![Choose Cup or Tumbler](docs/images/final-choose.jpg) | ![Container detected and ready](docs/images/final-place.jpg) |
+| **Dispensing** | **Dashboard** |
+| ![Dispensing progress](docs/images/final-dispense.jpg) | ![Dashboard](docs/images/final-dashboard.jpg) |
+
+### What changed from the design
+
+| Change | Reason |
+|---|---|
+| Demo mode removed | The page now shows the real device status |
+| Pump time added | Users can see how long filling takes |
+| Login removed | Anyone can get water in fewer steps |
+| New logo and colors | The website matches the machine, and errors are clearly red |
+
+### HCI principles applied
+
+| Principle | Where it is applied |
+|---|---|
+| Visibility | Four steps and a DEVICE ONLINE badge |
+| Feedback | Live progress, then a clear result message |
+| Constraints | The Dispense button is disabled until a container is detected |
+| Fitts' Law | Large container cards and a wide Dispense button |
+| Accessibility | Status uses words as well as color, with keyboard support and labels |
+
+No formal accessibility test has been done.
+
+## Software and tools
+
+| Part | Tools |
+|---|---|
+| Device program | Arduino C++, Arduino IDE, cJSON |
+| Website | PHP (PDO), JavaScript, HTML, CSS |
+| Database and server | MySQL/MariaDB and Apache through XAMPP |
+| Design and simulation | Figma, Wokwi |
+| Version control | Git, GitHub |
+
+## Setup
+
+### Website and database
+
+1. Copy this folder to `C:\xampp\htdocs\WaterBonia`.
+2. Start **Apache** and **MySQL** in XAMPP.
+3. For a **new** installation, import these files from `database/` in this order:
+   1. `waterbonia.sql`
+   2. `api_migration.sql`
+   3. `dispensing_v2_migration.sql`
+   4. `execution_portal_migration.sql`
+   5. `timer_integration_migration.sql`
+   6. `controller_readiness_migration.sql`
+4. Open `http://localhost/WaterBonia/`.
+5. In **Devices**, register the ESP32 and generate its token. The token is shown only once.
+6. In **Settings**, select the device, then set the pump calibration and container amounts. Dispensing stays disabled until these are set.
+
+If you already have a database, back it up and apply only the missing files. See [database/README.md](database/README.md).
+
+### ESP32
+
+1. Open `esp32/WaterBoniaTimer/WaterBoniaTimer.ino` in Arduino IDE.
+2. Copy `config.example.h` to `config.local.h` in the same folder. Fill in the pins, Wi-Fi details, device token and your computer's network address.
+3. Select **ESP32 Dev Module** and the correct port, then upload.
+4. Check that the website shows **DEVICE ONLINE**.
+
+The ESP32 and the computer must be on the same 2.4 GHz Wi-Fi, and Windows Firewall must allow Apache on that network. Git ignores `config.local.h`, so never put passwords or tokens in other files.
+
+The older code in `esp32/src` is kept for reference only. It was written for different hardware.
+
+## Project structure
+
+| Folder | Contents |
+|---|---|
+| `pages/` | Website pages |
+| `api/` | Endpoints used by the ESP32 |
+| `config/` | Database, portal and timer settings |
+| `database/` | Database setup and updates |
+| `esp32/` | Device program |
+| `assets/` | Styles, scripts and logo |
+| `docs/` | Technical documents and images |
+| `tests/` | Automated tests |
+
+## Tests
 
 ```text
-php tests/portal_safety_test.php
-php tests/portal_activity_test.php
-php tests/timer_sensor_state_test.php
 node tests/timer_controller_test.cjs
 node tests/timer_ui_test.cjs
 node tests/portal_navigation_test.cjs
+php tests/portal_safety_test.php
+php tests/portal_activity_test.php
+php tests/timer_sensor_state_test.php
 python tests/run_timer_db_test.py
 python tests/run_timer_http_test.py
 ```
 
-The two Python runners use disposable loopback services and never connect to the live database or ESP32. Database tests use port 33287 and full-app page tests use 33390; outage HTTP tests use 33388 and an unavailable database port 33389. They stop their services afterward and retain ignored test artifacts under `tmp/`. Installed XAMPP binaries are expected at `C:\xampp`.
+The Python tests use a temporary database. They do not touch the real database or the machine.
 
-Database port defaults to 3306; an optional server-side `WATERBONIA_DB_PORT` environment variable supports isolated testing or an alternate local port. No device credential belongs in frontend JavaScript. Apache access rules deny direct downloads from config, SQL, and firmware directories; verify these rules when deploying with a different web server.
+## Limitations
 
-## Account-free operation
+- The water amount is an **estimate** based on pump time. There is no flow sensor or load cell.
+- A weak battery makes the pump slower, so the amount can change. Recalibrate when needed.
+- The system has one dispensing station and works on a local Wi-Fi network.
+- It does not check the water level or water quality.
 
-Human sign-in, logout, role checks and account/profile UI have been removed throughout the system. Old login/logout URLs redirect to the portal and preserve the browser session used for CSRF and request idempotency. New operations, settings changes and alert acknowledgements use NULL actor IDs, regardless of stale account cookies. Existing historical account records and related history are retained, but no login account is seeded on fresh setup. ESP32 bearer tokens are device credentials, not human accounts, and remain required. The Dashboard link in the portal opens system management directly.
+## More documentation
 
-Account-free management was verified with 59 full-app HTTP/session/CSRF/fixture-management checks in a disposable database. No live pump requests were sent by these tests.
+- [Hardware integration and API details](docs/timer-hardware-integration.md)
+- [Database](database/README.md)
+- [ESP32 program](esp32/README.md)
+- [Device API](api/README.md)
