@@ -217,8 +217,8 @@ function status_badge(string $status): string
 {
     $class = match($status) {
         'online','active','completed','info','resolved' => 'badge-success',
-        'offline','inactive','failed','critical'        => 'badge-danger',
-        'maintenance','warning','acknowledged','interrupted' => 'badge-warning',
+        'offline','inactive','failed','critical','interrupted' => 'badge-danger',
+        'maintenance','warning','acknowledged' => 'badge-warning',
         'disabled','error'                              => 'badge-error',
         'started'                                       => 'badge-info',
         default                                         => 'badge-secondary',
@@ -379,6 +379,8 @@ function get_live_dispenser_state(?array $device): array
         'step'               => 1,
         'telemetry_fresh'    => false,
         'telemetry_valid'    => false,
+        'controller_status'  => 'unavailable',
+        'controller_ready'   => false,
         'safety_blocked'     => true,
         'safety_message'     => 'No physical dispenser is registered.',
         '_reading'           => null,
@@ -432,10 +434,10 @@ function get_live_dispenser_state(?array $device): array
     if ($state['pending_command']) {
         $state['pending_command']['threshold_ml'] = portal_command_threshold_ml((int)$device['id'], (int)$state['pending_command']['id']);
     }
+    $state['controller_status'] = $state['telemetry_valid'] ? timer_controller_status($reading) : 'unavailable';
+    $state['controller_ready'] = $state['telemetry_valid'] && $state['controller_status'] === 'ready';
 
-    $selected = $_SESSION['portal_container_type'] ?? null;
-    $selected_threshold = in_array($selected, CONTAINER_TYPES, true) ? portal_selected_thresholds()[$selected] : null;
-    $reason = portal_safety_reason($device, $reading, $state['active_session'], $state['pending_command'], $safety_alert, [], $selected_threshold);
+    $reason = portal_safety_reason($device, $reading, $state['active_session'], $state['pending_command'], $safety_alert, []);
     $state['safety_blocked'] = $reason !== null;
     $state['safety_message'] = $reason;
 
@@ -478,6 +480,8 @@ function dispenser_status_text(array $state): string
     if (!empty($state['pending_command'])) {
         return 'Request sent to dispenser';
     }
+    if (empty($state['telemetry_valid'])) return 'Live sensor readings unavailable';
+    if (empty($state['controller_ready'])) return timer_controller_message($state['controller_status'] ?? 'unavailable') ?? 'Controller readiness unavailable';
     if (!empty($state['container_detected'])) {
         return 'Container detected';
     }
@@ -526,6 +530,12 @@ function dispenser_availability(?array $device, array $state): array
 
     if (empty($state['telemetry_valid'])) {
         return ['key' => 'no_data', 'label' => 'TELEMETRY UNAVAILABLE', 'tone' => 'warning', 'hint' => $state['safety_message'] ?? 'Fresh, valid physical sensor data is required.'];
+    }
+    if (($state['controller_status'] ?? '') === 'busy') {
+        return ['key' => 'dispensing', 'label' => 'DISPENSING', 'tone' => 'info', 'hint' => timer_controller_message('busy')];
+    }
+    if (empty($state['controller_ready'])) {
+        return ['key' => 'controller_unavailable', 'label' => 'CONTROLLER NOT READY', 'tone' => 'warning', 'hint' => $state['safety_message'] ?? timer_controller_message($state['controller_status'] ?? 'unavailable')];
     }
     return [
         'key'   => 'available',

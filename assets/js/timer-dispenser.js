@@ -8,6 +8,7 @@
         if (!state.telemetry_valid || state.sensor_status !== 'ok') return 'Container sensor unknown, stale, or unavailable.';
         if (state.has_session || state.has_pending_command || state.pump_status) return 'An operation is already pending or active.';
         if (state.safety_blocked) return state.safety_message || 'A safety condition blocks dispensing.';
+        if (state.controller_ready !== true || state.controller_status !== 'ready') return 'Controller unavailable or locked. Check Device Status before dispensing.';
         if (state.container_detected !== true) return 'Place a container on the tray.';
         if (!['cup', 'tumbler'].includes(selected)) return 'Choose Cup or Tumbler.';
         const ms = state.presets?.[selected]?.duration_ms;
@@ -28,12 +29,33 @@
         });
         document.querySelectorAll('.step-connector').forEach(p => p.classList.toggle('is-done', Number(p.dataset.step) <= n));
     }
+    const phrase = value => { const words = String(value || '').replaceAll('_', ' '); return words.charAt(0).toUpperCase() + words.slice(1); };
+    const toggle = (id, name, on) => el(id)?.classList.toggle(name, !!on);
+    /* The amount follows pump time. It is an estimate: no sensor measures the water. */
+    const estimate = (target, elapsed, duration) => target && duration && elapsed !== null && elapsed !== undefined ? Math.round(target * Math.min(elapsed, duration) / duration) : null;
+    /* Green is reserved for a device-confirmed completion. */
+    function resultTone(isError, label) {
+        toggle('complete-readout', 'is-error', isError);
+        toggle('final-step', 'is-blocked', isError);
+        text('final-step-label', label || 'Complete');
+    }
+    function statusTone(status) {
+        if (status === 'Completed') return 'is-success';
+        if (['Interrupted', 'Blocked', 'Error'].includes(status)) return 'is-danger';
+        if (['Warning', 'Cancelled'].includes(status)) return 'is-warning';
+        return status === 'Pending' ? 'is-info' : 'is-neutral';
+    }
     function history(rows) {
         const body = el('activity-log-body'); if (!body) return;
         body.replaceChildren();
         rows.slice(0, 50).forEach(row => {
             const tr = document.createElement('tr');
-            ['date_time', 'event', 'details', 'status'].forEach(key => { const td = document.createElement('td'); td.textContent = String(row[key] || '—'); tr.appendChild(td); });
+            [['date_time', 'Date & time'], ['event', 'Activity'], ['details', 'Details'], ['status', 'Status']].forEach(([key, label]) => {
+                const td = document.createElement('td'), value = String(row[key] || '—'); td.dataset.label = label;
+                if (key === 'status') { const chip = document.createElement('span'); chip.className = 'activity-status ' + statusTone(value); chip.textContent = value; td.appendChild(chip); }
+                else td.textContent = value;
+                tr.appendChild(td);
+            });
             body.appendChild(tr);
         });
         if (el('activity-empty')) el('activity-empty').hidden = rows.length > 0;
@@ -43,61 +65,72 @@
         const present = known ? state.container_detected === true : null;
         const reason = blockReason(state, selected, Date.now() - received);
         if (button) button.disabled = sending || !!reason;
-        text('dispense-hint', lastError || reason || 'Ready for timed dispensing. Volume is not measured.');
+        text('dispense-hint', lastError || reason || 'Ready. The pump stops by itself at the set time.');
+        toggle('dispense-hint', 'is-error', !!lastError || (present === true && !!selected && !!reason && !sending));
+        toggle('place-indicator', 'is-detected', present === true);
+        toggle('dispense-sensor-indicator', 'is-detected', present === true);
         text('device-status-connection', !fresh ? 'CONNECTING / UNKNOWN' : !state.device_online ? 'OFFLINE' : state.sensor_status === 'fault' ? 'ERROR' : 'ONLINE');
         text('device-status-container', present === null ? 'UNKNOWN' : present ? 'DETECTED' : 'NOT DETECTED');
         text('device-status-pump', known ? (state.pump_status ? 'ON — DEVICE REPORTED' : 'OFF — DEVICE REPORTED') : 'UNKNOWN');
+        text('device-status-controller', known ? (state.controller_status || 'unavailable').replaceAll('_', ' ').toUpperCase() : 'UNKNOWN');
+        text('controller-note', fresh ? state.safety_message || 'Controller status reported by the ESP32.' : 'Waiting for fresh controller status.');
         text('container-sensor-status', present === null ? 'Unknown' : present ? 'Detected' : 'Not detected');
         text('dispense-sensor-status', present === null ? 'Unknown' : present ? 'Detected' : 'Not detected');
         text('dispense-sensor-note', known ? 'Actual IR report' : 'Fresh IR report required');
-        if (el('status-pill')) { el('status-pill').className = 'status-pill is-' + (!fresh ? 'warning' : !state.device_online ? 'danger' : !known ? 'warning' : 'success'); el('status-pill').title = reason || 'Fresh device reports received.'; }
-        text('status-pill-label', !fresh ? 'CONNECTING' : !state.device_online ? 'DEVICE OFFLINE' : !known ? 'SENSOR UNKNOWN / ERROR' : 'DEVICE ONLINE');
-        text('led-label', 'LED NOT FITTED / NOT REPORTED'); text('led-desc', 'No physical LED state is inferred.');
+        if (el('status-pill')) { el('status-pill').className = 'status-pill is-' + (!fresh ? 'warning' : !state.device_online ? 'danger' : known && state.controller_status === 'busy' ? 'info' : !known || !state.controller_ready ? 'warning' : 'success'); el('status-pill').title = reason || 'Fresh device reports received.'; }
+        text('status-pill-label', !fresh ? 'CONNECTING' : !state.device_online ? 'DEVICE OFFLINE' : !known ? 'SENSOR UNKNOWN / ERROR' : state.controller_status === 'busy' ? 'DISPENSING' : !state.controller_ready ? 'CONTROLLER NOT READY' : 'DEVICE ONLINE');
         ['cup', 'tumbler'].forEach(type => {
             const preset = state?.presets?.[type] || cfg.presets?.[type], nominal = preset?.nominal_target_ml ?? cfg.targets?.[type];
-            text(type + '-target-volume', (nominal ?? '—') + ' mL nominal');
-            text('water-' + type + '-threshold', preset?.duration_ms ? preset.duration_ms / 1000 + ' seconds configured' : 'Disabled — calibration required');
-            if (el(type + '-fill-volume-input')) { el(type + '-fill-volume-input').disabled = true; el(type + '-fill-volume-input').value = nominal ?? ''; }
+            text(type + '-target-volume', (nominal ?? '—') + ' mL');
+            text(type + '-preset-duration', preset?.duration_ms ? preset.duration_ms / 1000 + ' s pump time' : 'Disabled');
+            text('water-' + type + '-threshold', preset?.duration_ms ? preset.duration_ms / 1000 + ' s' : 'Disabled — check Settings');
         });
-        if (el('water-threshold-select')) { el('water-threshold-select').disabled = true; el('water-threshold-select').value = cfg.targets?.[selected] ?? ''; }
-        text('place-container-name', selected || '—'); text('threshold-container-name', selected || '—'); text('threshold-value', cfg.targets?.[selected] ?? '—');
-        text('place-container-target', (cfg.targets?.[selected] ?? '—') + ' mL nominal — not measured');
-        text('timer-preset', state?.presets?.[selected]?.duration_ms ? 'Configured time: ' + state.presets[selected].duration_ms / 1000 + ' s.' : 'Calibration required.');
+        text('place-container-name', phrase(selected) || '—');
+        text('place-container-target', (state?.presets?.[selected]?.nominal_target_ml ?? cfg.targets?.[selected] ?? '—') + ' mL (estimated)');
+        text('timer-preset', state?.presets?.[selected]?.duration_ms ? 'The pump runs for ' + state.presets[selected].duration_ms / 1000 + ' s to dispense about ' + state.presets[selected].nominal_target_ml + ' mL.' : 'Disabled — check Settings.');
         const session = state?.session, command = state?.pending_command;
         if (session || command) {
-            step(3); if (button) button.disabled = true;
+            step(3); resultTone(false); if (button) button.disabled = true;
             text('operation-heading', known && state.pump_status ? 'Dispensing...' : session ? 'Awaiting device result' : 'Request pending');
             const duration = session?.configured_duration_ms ?? command?.duration_ms;
-            const elapsed = known && state.active_command_id && state.pump_elapsed_ms !== null ? Number(state.pump_elapsed_ms) : null;
-            text('dispense-container', session?.container_type || command?.container_type || '—');
+            const commandId = command?.id ?? state.request_command?.id;
+            const elapsed = known && commandId && String(state.active_command_id) === String(commandId) && state.pump_elapsed_ms !== null ? Number(state.pump_elapsed_ms) : null;
+            text('dispense-container', phrase(session?.container_type || command?.container_type) || '—');
             text('target-value', duration ? duration / 1000 : '—'); text('measured-value', elapsed === null ? '—' : (elapsed / 1000).toFixed(1));
+            const target = session?.target_amount_ml ?? command?.target_amount_ml;
+            text('estimated-value', estimate(target, elapsed, duration) ?? '—'); text('estimated-target', target ?? '—');
             const pct = elapsed === null || !duration ? 0 : Math.min(99, elapsed / duration * 100);
             text('progress-percent', elapsed === null ? 'Unknown' : Math.floor(pct) + '%'); if (el('progress-fill')) el('progress-fill').style.width = pct + '%';
-            text('dispense-target-label', 'Nominal target: ' + (session?.target_amount_ml ?? command?.target_amount_ml ?? '—') + ' mL — not measured');
+            text('dispense-target-label', 'Target: ' + (target ?? '—') + ' mL (estimated)');
             text('dispense-description', session ? 'ESP32 controls the timer locally. Awaiting its final result.' : 'Request pending device validation.');
+            toggle('dispensing-status', 'is-error', !fresh);
             text('dispensing-status', !fresh ? 'CONNECTION LOST — OPERATION OUTCOME UNKNOWN' : elapsed !== null ? 'DEVICE TIMER: about ' + Math.max(0, (duration - elapsed) / 1000).toFixed(1) + ' s remaining' : 'WAITING FOR DEVICE REPORT — NO COMPLETION ASSUMED');
-            text('ro-container', session?.container_type || command?.container_type || '—'); text('ro-target', 'Nominal only');
-            text('ro-pump', known ? (state.pump_status ? 'ON' : 'OFF') : 'UNKNOWN'); text('ro-system', 'Not reported'); return;
+            text('ro-container', phrase(session?.container_type || command?.container_type) || '—'); text('ro-target', duration ? duration / 1000 + ' s' : 'Unknown');
+            text('ro-pump', known ? (state.pump_status ? 'ON' : 'OFF') : 'UNKNOWN'); text('ro-system', known ? phrase(state.controller_status || 'unavailable') : 'Unknown'); return;
         }
         const request = state?.request_command, result = state?.last_session;
         if (result && request?.session_id && String(request.session_id) === String(result.id) && dismissed !== String(request.id)) {
             step(4); if (button) button.disabled = true;
+            const poured = estimate(result.target_amount_ml, result.pump_elapsed_ms, result.configured_duration_ms);
+            resultTone(result.status !== 'completed', result.status === 'completed' ? 'Complete' : result.status === 'failed' ? 'Failed' : 'Stopped');
             text('complete-icon', result.status === 'completed' ? '✓' : '!');
             text('complete-title', result.status === 'completed' ? 'TIMED OPERATION COMPLETED' : result.status === 'failed' ? 'OPERATION FAILED' : 'OPERATION STOPPED');
-            text('complete-heading', result.status === 'completed' ? 'Configured timer completed.' : 'Dispensing stopped.');
-            text('complete-detail', (result.stop_reason || result.status).replaceAll('_', ' ') + '. Actual water volume was not measured.');
-            text('co-container', result.container_type); text('co-target', result.target_amount_ml + ' mL nominal');
+            text('complete-heading', result.status === 'completed' ? 'Pump timer finished.' : 'Dispensing stopped.');
+            text('complete-detail', (result.status === 'completed' ? 'Please check that water came out.' : phrase(result.stop_reason || result.status) + '.') + ' The amount is estimated from pump time, not measured by a sensor.');
+            text('co-estimate', poured === null ? 'Unknown' : 'About ' + poured + ' mL if the pump ran');
+            text('co-container', phrase(result.container_type)); text('co-target', result.configured_duration_ms ? result.configured_duration_ms / 1000 + ' s' : 'Unknown');
             text('co-measured', result.pump_elapsed_ms === null ? 'Unknown' : result.pump_elapsed_ms / 1000 + ' s');
-            text('co-pump', known ? (state.pump_status ? 'ON' : 'OFF') : 'UNKNOWN'); text('co-reason', 'Not reported'); return;
+            text('co-pump', known ? (state.pump_status ? 'ON' : 'OFF') : 'UNKNOWN'); text('co-reason', phrase(result.stop_reason || 'Unknown')); return;
         }
         if (request && ['rejected', 'expired', 'cancelled'].includes(request.status) && dismissed !== String(request.id)) {
             step(4); if (button) button.disabled = true;
+            resultTone(true, phrase(request.status));
             text('complete-icon', '!'); text('complete-title', 'REQUEST ' + request.status.toUpperCase()); text('complete-heading', 'The request ended before dispensing.');
             text('complete-detail', 'No completed hardware operation was recorded. Choose Dispense Again to create a new request.');
-            text('co-container', request.container_type || selected || '—'); text('co-target', 'Nominal only'); text('co-measured', 'Not started');
-            text('co-pump', known ? (state.pump_status ? 'ON' : 'OFF') : 'UNKNOWN'); text('co-reason', 'Not reported'); return;
+            text('co-container', phrase(request.container_type || selected) || '—'); text('co-target', request.duration_ms ? request.duration_ms / 1000 + ' s' : 'Unknown'); text('co-measured', 'Not started'); text('co-estimate', '0 mL');
+            text('co-pump', known ? (state.pump_status ? 'ON' : 'OFF') : 'UNKNOWN'); text('co-reason', phrase(request.status)); return;
         }
-        step(selected ? 2 : 1);
+        step(selected ? 2 : 1); resultTone(false);
     }
     async function call(body) {
         const control = new AbortController(), timeout = setTimeout(() => control.abort(), 5000);

@@ -35,8 +35,10 @@ check(call_handler('handle_heartbeat',$base)['success'],'heartbeat');
 check(!call_handler('handle_sensor_reading',$base+['report_sequence'=>1,'pump_status'=>false])['success'],'missing sensor fields');
 $sample=$base+['report_sequence'=>1,'pump_status'=>false,'sensor_status'=>'ok','container_detected'=>true];
 check(call_handler('handle_sensor_reading',$sample)['success'],'IR telemetry');
+check(db_fetch('SELECT controller_status FROM sensor_readings ORDER BY id DESC LIMIT 1')['controller_status']==='unavailable','old firmware reports IR without asserting controller readiness');
 check(!call_handler('handle_sensor_reading',$sample)['success'],'duplicate sample rejected');
 check(!call_handler('handle_sensor_reading',array_replace($sample,['boot_id'=>str_repeat('b',32),'report_sequence'=>2]))['success'],'wrong boot rejected');
+check(!call_handler('handle_sensor_reading',array_replace($sample,['report_sequence'=>2,'controller_status'=>'invented']))['success'],'unknown controller state rejected');
 check(timer_duration_ms('cup')===null,'duration disabled by default');
 foreach([0,999,30001,'abc',false,1.5] as $duration) check(!timer_valid_duration($duration),'duration range');
 function queue_test(int $duration=1000): int {global $device,$user;return db_insert('device_commands',['device_id'=>$device,'user_id'=>$user,'command_type'=>'dispense','container_type'=>'cup','target_amount_ml'=>250,'duration_ms'=>$duration,'status'=>'pending','requested_at'=>date('Y-m-d H:i:s'),'expires_at'=>date('Y-m-d H:i:s',time()+30),'request_id'=>bin2hex(random_bytes(16))]);}
@@ -48,6 +50,9 @@ $_SESSION=[];
 db_update('system_settings',['setting_value'=>(string)$device],'setting_key=?',['portal_device_id']);
 check(!request_dispense($device,'cup',null,null,str_repeat('x',16))[0],'guest still blocked by uncalibrated preset');
 db_update('system_settings',['setting_value'=>'1'],'setting_key=?',['container_cup_duration_seconds']);
+check(!request_dispense($device,'cup',null,null,str_repeat('x',16))[0],'old firmware with missing readiness cannot queue');
+$sample=array_replace($sample,['report_sequence'=>2,'controller_status'=>'ready']);
+check(call_handler('handle_sensor_reading',$sample)['success'],'explicit fresh controller readiness accepted');
 $requested=request_dispense($device,'cup',$user,null,str_repeat('x',16));check($requested[0],'guest request queued without login');
 $stored=db_fetch('SELECT * FROM device_commands WHERE id=?',[$requested[2]]);
 check($stored['user_id']===null,'guest not attributed to caller-supplied user');
@@ -102,6 +107,22 @@ foreach(['container_removed'=>'interrupted','sensor_fault'=>'failed','device_res
 }
 $id=queue_test();call_handler('handle_poll_command',$base);
 check(call_handler('handle_dispensing_complete',array_replace($result,['command_id'=>$id,'pump_elapsed_ms'=>0,'stop_reason'=>'device_reset']))['success'],'ambiguous start safely abandoned');
+// Each lock is enforced at queue, claim, and start while real IR remains visible.
+foreach (['hardware_locked','storage_fault','recovery_pending','unavailable','busy'] as $locked) {
+    $next=(int)db_fetch('SELECT report_sequence FROM devices WHERE id=?',[$device])['report_sequence']+1;
+    check(call_handler('handle_sensor_reading',array_replace($sample,['report_sequence'=>$next,'controller_status'=>$locked]))['success'],'locked controller telemetry accepted');
+    check(!request_dispense($device,'cup',null,null,bin2hex(random_bytes(8)))[0],'controller lock blocks queue');
+    $id=queue_test();check(call_handler('handle_poll_command',$base)['data']['command']===null,'controller lock blocks claim');
+    check(db_fetch('SELECT status FROM device_commands WHERE id=?',[$id])['status']==='rejected','locked claim finalized as rejected');
+    call_handler('handle_sensor_reading',array_replace($sample,['report_sequence'=>$next+1,'controller_status'=>'ready']));
+    $id=queue_test();call_handler('handle_poll_command',$base);
+    call_handler('handle_sensor_reading',array_replace($sample,['report_sequence'=>$next+2,'controller_status'=>$locked]));
+    check(!call_handler('handle_dispensing_start',array_replace($start,['command_id'=>$id]))['success'],'controller lock blocks start');
+    check(db_fetch('SELECT session_id FROM device_commands WHERE id=?',[$id])['session_id']===null,'blocked start creates no session');
+    db_update('device_commands',['status'=>'cancelled'],'id=?',[$id]);
+    call_handler('handle_sensor_reading',array_replace($sample,['report_sequence'=>$next+3,'controller_status'=>'ready']));
+}
+check(timer_result_status('duration_elapsed',30001,30000)==='completed' && timer_result_status('duration_elapsed',30501,30000)===null,'API maximum-duration tolerance matches firmware');
 $id=queue_test();db_update('device_commands',['expires_at'=>date('Y-m-d H:i:s',time()-1)],'id=?',[$id]);
 check(call_handler('handle_poll_command',$base)['data']['command']===null,'expired command not dispatched');
 check(db_fetch('SELECT status FROM device_commands WHERE id=?',[$id])['status']==='expired','expiry stored');

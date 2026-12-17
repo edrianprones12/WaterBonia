@@ -63,6 +63,44 @@
 
     /* ── Simple inline chart (sparkline) ────────────────── */
     window.WBChart = {
+        /* Whole-number counts per category; the axis always starts at zero. */
+        bar: function (canvasId, labels, data, opts) {
+            var canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            function draw() {
+                var box = canvas.parentElement, w = box.clientWidth, h = box.clientHeight, ratio = window.devicePixelRatio || 1;
+                if (!w || !h) return;
+                canvas.width = w * ratio;
+                canvas.height = h * ratio;
+                var ctx = canvas.getContext('2d');
+                ctx.scale(ratio, ratio);
+                var pad = { top: 22, right: 8, bottom: 28, left: 30 }, cw = w - pad.left - pad.right, ch = h - pad.top - pad.bottom;
+                var step = Math.max(1, Math.ceil(Math.max.apply(null, data.concat(1)) / 4)), top = step * 4;
+                ctx.font = '11px -apple-system, "Segoe UI", sans-serif';
+                for (var i = 0; i <= 4; i++) {
+                    var y = Math.round(pad.top + ch - ch * i / 4) + 0.5;
+                    ctx.strokeStyle = '#e2e8f0';
+                    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + cw, y); ctx.stroke();
+                    ctx.fillStyle = '#64748b'; ctx.textAlign = 'right';
+                    ctx.fillText(String(step * i), pad.left - 8, y + 4);
+                }
+                var slot = cw / data.length, bw = Math.min(40, slot * 0.6);
+                ctx.textAlign = 'center';
+                data.forEach(function (value, index) {
+                    var x = pad.left + slot * (index + 0.5), bh = ch * value / top;
+                    if (value > 0) {
+                        ctx.fillStyle = opts && opts.color || '#1667b7';
+                        ctx.fillRect(x - bw / 2, pad.top + ch - bh, bw, bh);
+                        ctx.fillStyle = '#0f172a';
+                        ctx.fillText(String(value), x, pad.top + ch - bh - 6);
+                    }
+                    ctx.fillStyle = '#64748b';
+                    ctx.fillText(slot < 44 ? labels[index].split(' ')[1] : labels[index], x, h - 8);
+                });
+            }
+            draw();
+            window.addEventListener('resize', draw);
+        },
         line: function (canvasId, labels, data, opts) {
             var canvas = document.getElementById(canvasId);
             if (!canvas) return;
@@ -86,7 +124,7 @@
             var pad = { top: 20, right: 20, bottom: 30, left: 45 };
             var cw = w - pad.left - pad.right;
             var ch = h - pad.top - pad.bottom;
-            var color = opts && opts.color || '#0284c7';
+            var color = opts && opts.color || '#1667b7';
 
             ctx.clearRect(0, 0, w, h);
 

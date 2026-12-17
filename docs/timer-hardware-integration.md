@@ -1,5 +1,13 @@
 # WaterBonia real hardware integration
 
+## Timer alignment revision and rollout
+
+The timer-2.1 revision reports controller readiness independently of sensor health. Ready, busy, hardware-locked, storage-faulted, recovery-pending and unavailable states are carried in authenticated, boot-bound telemetry. Fresh healthy IR readings remain visible while a controller lock blocks queue/claim/start. Older protocol-2 firmware that omits readiness remains able to report IR status but cannot authorize new dispensing. Recovery results are still accepted; do not erase an unresolved journal to bypass a lock.
+
+For an existing installation, back up the database and apply `database/controller_readiness_migration.sql` once after the original timer migration. Deploy the revised backend, then upload `esp32/WaterBoniaTimer/WaterBoniaTimer.ino` (timer-2.1) through Arduino IDE using the existing private `config.local.h`. The earlier timer-2.0 firmware was uploaded by the user; this revision has not been automatically uploaded. Keep the pump electrically disabled during firmware upload, then supervise the idle-OFF/readiness/timer/removal checks. Neither a compile nor a passing isolated test proves physical behavior.
+
+Management pages now use shared validity checks for current pump/container state. Timer history and analytics use configured milliseconds and device-reported elapsed milliseconds separately; old volume and water-level records remain historical data. The dashboard counts completed sessions using completion date. Settings expose assigned device, Cup/Tumbler seconds, nominal container labels and system name; old tank, unused timezone and timeout keys remain stored and cannot be edited as timer controls. No live preset is changed by this revision.
+
 ## Current account-free system policy
 
 The user explicitly removed human accounts from the entire system. Dispensing, dashboard, settings, devices, monitoring, and alerts now work through a CSRF-protected session without sign-in. All new requester/actor IDs remain NULL, including when old account state exists in the session. Request keys are scoped to a persistent browser-session namespace, and device-row locks preserve retry/overlap protection. No human role or login is required anywhere. ESP32 device authentication remains mandatory. Legacy login/logout URLs redirect without clearing CSRF or idempotency session state. No firmware upload or live dispensing command was needed for this policy change. Account-free behavior passed 57 isolated database/API checks, 59 full-app page/session/management checks, 20 outage/security HTTP checks, 24 readiness cases, 24 controller workflow cases and 29 sensor-validity/safety-block projection cases.
@@ -69,7 +77,7 @@ The SQL backup was verified before applying DDL. Treat it as private because it 
 2. Confirm the 5V pump receives an appropriate regulated supply. A relay is a switch, not a converter. Do not apply 9V directly to the listed 5V pump.
 3. In Arduino IDE open `esp32/WaterBoniaTimer/WaterBoniaTimer.ino`. The installed ESP32 core's cJSON is used; no added JSON/load-cell/LED library is needed.
 4. Copy `config.example.h` to `config.local.h` in that sketch folder. Supply verified pins/levels, Wi-Fi settings, device token and actual base URL. Set hardware verification true only after the physical checks. Unset pins are -1 and hardware verification is false; this default never configures a GPIO.
-5. Select ESP32 Dev Module and the confirmed programming port. This implementation compiled for `esp32:esp32:esp32` with ESP32 Arduino core 3.3.12. It has not been uploaded.
+5. Select ESP32 Dev Module and the confirmed programming port. The earlier timer implementation compiled for `esp32:esp32:esp32` with ESP32 Arduino core 3.3.12 and was uploaded by the user. Upload the revised timer-2.1 sketch only after the readiness migration/backend rollout and supervised checks described above.
 6. Generate a token for the verified actual device through the existing Devices page; put the raw token only in local device configuration. Do not use database credentials in firmware or embed the token in web JavaScript.
 7. First verify Wi-Fi, successful authenticated heartbeat and actual IR transitions with the pump electrically disabled. Check fresh Online/Detected/Not Detected and unplugged-device Unknown/Offline states in the portal.
 8. Assign that verified device ID through Settings. Leave both duration settings zero until supervised calibration is planned. No sign-in is required for dispensing; settings changes still require CSRF.
@@ -88,11 +96,11 @@ Run `ipconfig` on the XAMPP computer. Find the IPv4 address for its active Wi-Fi
 http://<actual-computer-LAN-IPv4>/WaterBonia/api
 ```
 
-Never use localhost or 127.0.0.1 on the ESP32 to reach the computer. No LAN address was assumed or written into device configuration. For isolated HTTP development, explicitly opt in with `WB_ALLOW_ISOLATED_HTTP`; otherwise use HTTPS and a valid `WB_TLS_ROOT_CA`. TLS verification is not bypassed. Wi-Fi SSID/password and token must be supplied locally.
+Never use localhost or 127.0.0.1 on the ESP32 to reach the computer. The computer's inspected LAN address was configured privately during commissioning; it is not a repository default and may change with the network. For isolated HTTP development, explicitly opt in with `WB_ALLOW_ISOLATED_HTTP`; otherwise use HTTPS and a valid `WB_TLS_ROOT_CA`. TLS verification is not bypassed. Wi-Fi SSID/password and token must be supplied locally.
 
-Apache's inspected configuration uses Listen 80, document root `C:/xampp/htdocs`, enabled rewriting and document-root overrides. The clean `/api/status` route works on the computer. Test that same status URL from another device using the actual LAN address; cross-device reachability has not been tested. Check Windows inbound Apache policy, subnet routing and guest/client Wi-Fi isolation if blocked. No firewall rule, network binding, public exposure or port forwarding was changed. MySQL remains local to PHP; the ESP32 never connects to MySQL.
+Apache's inspected configuration uses Listen 80, document root `C:/xampp/htdocs`, enabled rewriting and document-root overrides. The clean `/api/status` route works on the computer. Authenticated ESP32 heartbeats and telemetry established device-to-backend reachability during commissioning. If the computer address/network changes, test again using its actual LAN address. Check Windows inbound Apache policy, subnet routing and guest/client Wi-Fi isolation if blocked. No firewall rule, network binding, public exposure or port forwarding was changed. MySQL remains local to PHP; the ESP32 never connects to MySQL.
 
-Verified locally after migration: portal HTTP 200, status HTTP 200, real controller loaded, no simulation controls, guest permission false, online false and container null for the unassigned device. Direct HTTP access to config, database SQL and firmware directories returns 403. No physical command was sent during these checks.
+Historical initial migration checks (before account removal and device commissioning): portal HTTP 200, status HTTP 200, real controller loaded, no simulation controls, guest permission false, online false and container null for the then-unassigned device. Account-free operation and actual commissioned device reports subsequently superseded that initial state. Direct HTTP access to config, database SQL and firmware directories returned 403. No physical command was sent by those smoke checks.
 
 ## API contracts
 
@@ -106,13 +114,13 @@ See [the exact protocol contracts](../api/README.md). Device routes are unchange
 | POST `/api/device/dispensing/start` | One-time backend authorization; no proof of physical start |
 | POST `/api/device/dispensing/complete` | Explicit device-confirmed final result; idempotent retries |
 | POST `/api/device/command-result` | Reject/cancel an unstarted command, never declare completion |
-| GET/POST `/pages/dispenser-status.php` | Public sanitized status and session/CSRF/role-protected requests |
+| GET/POST `/pages/dispenser-status.php` | Public sanitized status and session/CSRF-protected requests; no human login or roles |
 
 Browser request body: `action=request_dispense`, `container_type`, `request_id`, `csrf_token`. The response is HTTP 202 with command ID/message. Device results include original boot and command ID, pump OFF, local elapsed ms and explicit reason. Only `duration_elapsed` with plausible configured timing can succeed. Timer completion proves a reported timed operation, not measured water delivery.
 
 ## Test results and limits
 
-Executed automated checks:
+Historical timer-2.0/account-free baseline checks (before the alignment revision; current revision results must be read from its test run):
 
 - All PHP application files and new JavaScript pass syntax checks.
 - 83 legacy volume-validation/shared readiness cases and 14 activity-projection cases pass.
@@ -131,7 +139,7 @@ The disposable runners bind only loopback, stop their own services in cleanup, a
 
 Application changes: `.htaccess`, `.gitignore`, `config/database.php`, `config/portal.php`, new `config/timer.php`; `includes/functions.php`, `includes/portal-header.php`; `api/auth.php`, `api/bootstrap.php`, `api/index.php`, `api/heartbeat.php`, `api/sensor_reading.php`, `api/device_command.php`, `api/dispensing.php`; `pages/dispense.php`, `pages/dispenser-status.php`, `pages/settings.php`, `pages/dashboard.php`, `pages/dispensing.php`; new `assets/js/timer-dispenser.js`.
 
-New SQL: `database/timer_integration_migration.sql`, `database/timer_integration_rollback.sql`. New directory protection: `config/.htaccess`, `database/.htaccess`, `esp32/.htaccess`.
+SQL: `database/timer_integration_migration.sql`, additive `database/controller_readiness_migration.sql`, and `database/timer_integration_rollback.sql`. Directory protection: `config/.htaccess`, `database/.htaccess`, `esp32/.htaccess`.
 
 New Arduino files: `esp32/WaterBoniaTimer/WaterBoniaTimer.ino`, `config.example.h`, `timer_rules.h`, `timer_json.h`. Legacy firmware is retained without assuming it matches the board.
 

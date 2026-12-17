@@ -23,6 +23,14 @@ Read [the implementation and commissioning report](docs/timer-hardware-integrati
 
 The earlier `esp32/src` tree is preserved as legacy source; it expects different hardware and is **not the firmware for this timer integration**. Use `esp32/WaterBoniaTimer/WaterBoniaTimer.ino`.
 
+## Timer alignment revision
+
+The timer-2.1 revision adds explicit controller readiness, consistent fresh/unknown monitoring, configured versus reported pump times, and historical labels for retained water measurements. Settings expose the active timer controls; obsolete tank/timeout controls remain only in the database. Help describes button-requested timed dispensing.
+
+Back up an existing installation, then apply `database/controller_readiness_migration.sql` once after the timer migration. Deploy the revised backend and upload the timer-2.1 sketch through Arduino IDE using the existing private configuration. The assistant does not upload firmware. Older firmware can continue reporting IR presence, but cannot authorize a new operation because it does not report controller readiness. Missing, stale, locked, or recovery-pending readiness blocks new requests. A healthy IR reading remains visible separately.
+
+The local Cup 10-second and Tumbler 20-second presets are unchanged by this revision. Compiling and isolated tests do not prove physical operation of the revised firmware; verify the uploaded version, idle pump OFF, fresh readiness, timed stop and container-removal stop under supervision.
+
 ## Validation
 
 ```text

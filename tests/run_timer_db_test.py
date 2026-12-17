@@ -24,7 +24,7 @@ try:
             time.sleep(.1)
     else:
         log.flush(); print((directory/'test-server.log').read_text(errors='replace')[-3000:]); raise RuntimeError('Isolated test server not ready')
-    for name in ('waterbonia.sql','api_migration.sql','dispensing_v2_migration.sql','execution_portal_migration.sql','timer_integration_migration.sql'):
+    for name in ('waterbonia.sql','api_migration.sql','dispensing_v2_migration.sql','execution_portal_migration.sql','timer_integration_migration.sql','controller_readiness_migration.sql'):
         sql=(root/'database'/name).read_bytes()
         result=subprocess.run([str(mysql/'mysql.exe'),'--protocol=TCP','--host=127.0.0.1','--port=33287','--user=root']+([] if name=='waterbonia.sql' else ['--database=waterbonia']),input=sql,capture_output=True)
         if result.returncode: raise RuntimeError(name+': '+result.stderr.decode(errors='replace'))

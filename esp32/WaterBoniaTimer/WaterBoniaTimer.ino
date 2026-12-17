@@ -72,7 +72,12 @@ static void safetyTask(void*) {
 static bool saveJournal(JsonDocument& doc) {
     if ((doc["command_id"] | 0U) == 0 || String(doc["boot_id"] | "").length() != 32) return false;
     String json; serializeJson(doc, json);
-    return storageOk && json.length() > 0 && store.putString("operation", json) == json.length();
+    if (!storageOk) return false;
+    if (json.length() == 0 || store.putString("operation", json) != json.length()) {
+        storageOk = false;
+        return false;
+    }
+    return true;
 }
 static bool readJournal(JsonDocument& doc) {
     const String json = storageOk ? store.getString("operation", "") : "";
@@ -110,7 +115,7 @@ static int post(const char* route, JsonDocument& body, JsonDocument& answer) {
 }
 static bool accepted(int code, JsonDocument& response) { return code >= 200 && code < 300 && response["success"] == true; }
 static void heartbeat() {
-    JsonDocument body, response; body["boot_id"] = bootId; body["firmware_version"] = "timer-2.0";
+    JsonDocument body, response; body["boot_id"] = bootId; body["firmware_version"] = "timer-2.1";
     body["ip_address"] = WiFi.localIP().toString();
     const int code = post("/device/heartbeat", body, response);
     heartbeatOk = accepted(code, response);
@@ -119,10 +124,13 @@ static void heartbeat() {
     else Serial.printf("Backend connection not ready (HTTP/result code %d).\n", code);
 }
 static void telemetry() {
-    bool p,h,on; uint32_t command,elapsed;
-    portENTER_CRITICAL(&guard); p=present; h=healthy; on=pumping; command=activeCommand; elapsed=elapsedMs; portEXIT_CRITICAL(&guard);
+    bool p,h,on,starting,stop; uint32_t command,elapsed;
+    portENTER_CRITICAL(&guard); p=present; h=healthy; on=pumping; starting=startRequested; stop=stopped; command=activeCommand; elapsed=elapsedMs; portEXIT_CRITICAL(&guard);
+    JsonDocument journal;
+    const bool pending = readJournal(journal);
     JsonDocument body,response; body["boot_id"]=bootId; body["report_sequence"]=++sequenceNo;
     body["sensor_status"]=h?"ok":"unavailable";
+    body["controller_status"]=wb::controllerStatus(configured,storageOk,on,starting,stop,pending);
     if(h) body["container_detected"]=p; else body["container_detected"]=nullptr;
     body["pump_status"]=on; body["active_command_id"]=command; body["pump_elapsed_ms"]=elapsed;
     const int code = post("/device/sensor-reading",body,response);
@@ -142,9 +150,14 @@ static void reportResult(JsonDocument& journal) {
     body["pump_status"]=false; body["pump_elapsed_ms"]=journal["elapsed_ms"] | 0U;
     body["stop_reason"]=journal["reason"] | "device_reset";
     if(accepted(post("/device/dispensing/complete",body,response),response)) {
+        // The backend has finalized this command. Clear its live identity even
+        // if deleting the durable journal fails, so fault telemetry is valid.
+        portENTER_CRITICAL(&guard); activeCommand=0; stopped=false; elapsedMs=0; portEXIT_CRITICAL(&guard);
         if(store.remove("operation")) {
-            portENTER_CRITICAL(&guard); activeCommand=0; stopped=false; elapsedMs=0; portEXIT_CRITICAL(&guard);
             Serial.println("Operation result acknowledged. Actual volume not measured.");
+        } else {
+            storageOk=false;
+            Serial.println("Result acknowledged; journal cleanup failed. Controller storage is locked.");
         }
     }
 }

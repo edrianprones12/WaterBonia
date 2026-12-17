@@ -7,7 +7,7 @@ class Node {
     replaceChildren(){this.children=[];} appendChild(child){this.children.push(child);}
     querySelector(){return this.input || null;}
 }
-const ready=()=>({can_dispense:true,device_online:true,telemetry_valid:true,sensor_status:'ok',container_detected:true,pump_status:false,safety_blocked:false,
+const ready=()=>({can_dispense:true,device_online:true,telemetry_valid:true,sensor_status:'ok',controller_ready:true,controller_status:'ready',container_detected:true,pump_status:false,safety_blocked:false,
     has_session:false,has_pending_command:false,presets:{cup:{duration_ms:1000,nominal_target_ml:250},tumbler:{duration_ms:2000,nominal_target_ml:500}}});
 async function fixture(initial=ready()) {
     const nodes=new Map(), intervals=[], requests=[]; let state=initial,fail=false,now=10000;
@@ -47,6 +47,9 @@ async function fixture(initial=ready()) {
     check(safetyAlert.el('device-status-container').textContent==='DETECTED');
     check(safetyAlert.el('dispense-btn').disabled && safetyAlert.el('dispense-hint').textContent.includes('interruption'));
     await safetyAlert.click('dispense-btn');check(!safetyAlert.requests.some(Boolean));
+    const locked=await fixture({...ready(),controller_ready:false,controller_status:'hardware_locked'});await locked.select('cup');
+    check(locked.el('device-status-container').textContent==='DETECTED' && locked.el('device-status-controller').textContent==='HARDWARE LOCKED');
+    await locked.click('dispense-btn');check(locked.el('dispense-btn').disabled && !locked.requests.some(Boolean));
     const uncalibrated=await fixture({...ready(),presets:{cup:{duration_ms:null}}});await uncalibrated.select('cup');check(uncalibrated.el('dispense-btn').disabled);
     const expired=await fixture({...ready(),request_command:{id:99,status:'expired',container_type:'cup'}});
     check(!expired.panels[3].hidden && expired.el('dispense-btn').disabled);

@@ -15,34 +15,18 @@ $device = get_active_device();
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
 
-// ── Live sensor data ───────────────────────────────────
-$latest_reading = null;
-$water_level = null;
-$container_detected = false;
-$pump_status = false;
-
-if ($device) {
-    $latest_reading = db_fetch(
-        "SELECT * FROM sensor_readings WHERE device_id = ? ORDER BY recorded_at DESC LIMIT 1",
-        [$device['id']]
-    );
-    if ($latest_reading) {
-        $water_level = $latest_reading['water_level_percent'];
-        $container_detected = !empty($latest_reading['container_detected'])
-            || !empty($latest_reading['cup_detected']);
-        $pump_status = (bool)$latest_reading['pump_status'];
-    }
-}
-
 // ── Dispenser state (read-only monitoring) ─────────────
 $live = get_live_dispenser_state($device);
 $availability = dispenser_availability($device, $live);
-
+$latest_reading = $live['_reading'];
+$container_detected = $live['container_detected'];
+$pump_status = $live['pump_status'];
+$device_status = !$device ? null : ($device['status'] === 'online' && !$live['device_online'] ? 'offline' : $device['status']);
 
 // Today's dispensing count
 $today = date('Y-m-d');
 $dispensing_today = $device
-    ? db_count("SELECT COUNT(*) FROM dispensing_sessions WHERE device_id = ? AND DATE(started_at) = ?", [$device['id'], $today])
+    ? db_count("SELECT COUNT(*) FROM dispensing_sessions WHERE device_id = ? AND status = 'completed' AND DATE(ended_at) = ?", [$device['id'], $today])
     : 0;
 
 // Active alerts
@@ -105,13 +89,13 @@ include __DIR__ . '/../includes/header.php';
 <!-- Summary Stats -->
 <div class="stats-grid">
     <div class="stat-card">
-        <div class="stat-icon <?= $device && $device['status'] === 'online' ? 'green' : 'gray' ?>">
-            <?= $device && $device['status'] === 'online' ? '🟢' : '⚫' ?>
+        <div class="stat-icon <?= $live['device_online'] ? 'green' : 'gray' ?>">
+            <?= $live['device_online'] ? '🟢' : '⚫' ?>
         </div>
         <div class="stat-content">
             <div class="stat-label">System Status</div>
             <div class="stat-value" style="font-size:1.1rem">
-                <?= $device ? ucfirst($device['status']) : 'No Device' ?>
+                <?= $device_status ? sanitize(ucfirst($device_status)) : 'No Device' ?>
             </div>
             <div class="stat-sub"><?= $device ? sanitize($device['device_name']) : 'No device registered' ?></div>
         </div>
@@ -120,16 +104,9 @@ include __DIR__ . '/../includes/header.php';
     <div class="stat-card">
         <div class="stat-icon blue">💧</div>
         <div class="stat-content">
-            <div class="stat-label">Water Level</div>
-            <div class="stat-value"><?= $water_level !== null ? $water_level . '%' : '—' ?></div>
-            <div class="stat-sub"><?php
-                if ($water_level !== null) {
-                    $cls = water_level_class($water_level);
-                    echo $cls === 'water-normal' ? 'Normal' : ($cls === 'water-low' ? 'Low' : 'Critical');
-                } else {
-                    echo 'No data';
-                }
-            ?></div>
+            <div class="stat-label">Dispensing Control</div>
+            <div class="stat-value" style="font-size:1.1rem">Timer</div>
+            <div class="stat-sub">Actual water volume is not measured</div>
         </div>
     </div>
 
@@ -139,8 +116,8 @@ include __DIR__ . '/../includes/header.php';
         </div>
         <div class="stat-content">
             <div class="stat-label">Pump Status</div>
-            <div class="stat-value" style="font-size:1.1rem"><?= $pump_status ? 'ON' : 'OFF' ?></div>
-            <div class="stat-sub"><?= $pump_status ? 'Actively pumping' : 'Standby' ?></div>
+            <div class="stat-value" style="font-size:1.1rem"><?= $pump_status === null ? 'Unknown' : ($pump_status ? 'ON' : 'OFF') ?></div>
+            <div class="stat-sub"><?= $pump_status === null ? 'Fresh device report required' : 'Device-reported relay state' ?></div>
         </div>
     </div>
 
@@ -148,8 +125,8 @@ include __DIR__ . '/../includes/header.php';
         <div class="stat-icon <?= $container_detected ? 'blue' : 'gray' ?>">🥤</div>
         <div class="stat-content">
             <div class="stat-label">Container</div>
-            <div class="stat-value" style="font-size:1.1rem"><?= $container_detected ? 'Detected' : 'None' ?></div>
-            <div class="stat-sub"><?= $container_detected ? 'Container in position' : 'No container detected' ?></div>
+            <div class="stat-value" style="font-size:1.1rem"><?= $container_detected === null ? 'Unknown' : ($container_detected ? 'Detected' : 'Not Detected') ?></div>
+            <div class="stat-sub"><?= $container_detected === null ? 'Fresh IR report required' : 'Device-reported container presence' ?></div>
         </div>
     </div>
 
@@ -175,37 +152,26 @@ include __DIR__ . '/../includes/header.php';
         <div class="stat-icon gray">📡</div>
         <div class="stat-content">
             <div class="stat-label">Connected Devices</div>
-            <div class="stat-value"><?= db_count("SELECT COUNT(*) FROM devices WHERE status = 'online'") ?></div>
+            <div class="stat-value"><?= db_count("SELECT COUNT(*) FROM devices WHERE status = 'online' AND last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL 30 SECOND) AND last_heartbeat_at <= DATE_ADD(NOW(), INTERVAL 5 SECOND)") ?></div>
             <div class="stat-sub">of <?= db_count("SELECT COUNT(*) FROM devices") ?> registered</div>
         </div>
     </div>
 </div>
 
-<!-- Water Level Gauge + Alerts -->
+<!-- Timer presets + Alerts -->
 <div class="grid-2 mb-3">
     <div class="card">
         <div class="card-header">
-            <h3>Water Level</h3>
-            <?php if ($device): ?>
-                <span class="text-sm text-muted">Last: <?= time_ago($latest_reading['recorded_at'] ?? null) ?></span>
-            <?php endif; ?>
+            <h3>Configured Pump Times</h3>
+            <a href="<?= base_url('/pages/settings.php') ?>" class="text-sm">Settings →</a>
         </div>
-        <div class="card-body text-center">
-            <?php if ($water_level !== null): ?>
-                <div class="water-gauge <?= water_level_class($water_level) ?>" data-level="<?= $water_level ?>">
-                    <div class="water-fill" style="height:0%"></div>
-                    <span class="water-percent"><?= $water_level ?>%</span>
-                </div>
-                <p class="text-sm text-muted mt-2">
-                    Low threshold: <?= get_setting('low_water_threshold', '20') ?>%
-                </p>
-            <?php else: ?>
-                <div class="empty-state">
-                    <div class="empty-icon">💧</div>
-                    <div class="empty-title">No Water Data</div>
-                    <div class="empty-desc">No sensor readings available yet. The device has not supplied telemetry.</div>
-                </div>
-            <?php endif; ?>
+        <div class="card-body">
+            <table style="width:100%">
+                <?php foreach (timer_presets() as $type => $preset): ?>
+                <tr><td><?= sanitize(ucfirst($type)) ?></td><td><?= (int)$preset['nominal_target_ml'] ?> mL</td><td><?= $preset['duration_ms'] === null ? 'Disabled' : timer_format_ms($preset['duration_ms']) ?></td></tr>
+                <?php endforeach; ?>
+            </table>
+            <p class="text-sm text-muted mt-2">The ESP32 stops the pump locally when the configured time elapses or the container is removed. Reservoir level and dispensed volume are not measured.</p>
         </div>
     </div>
 
@@ -278,8 +244,8 @@ include __DIR__ . '/../includes/header.php';
                             <?php foreach ($recent_activity as $log): ?>
                             <tr>
                                 <td>
-                                    <div style="font-weight:500"><?= sanitize($log['event_type']) ?></div>
-                                    <div class="text-sm text-muted"><?= mb_strimwidth(sanitize($log['message']), 0, 60, '…') ?></div>
+                                    <div style="font-weight:500"><?= sanitize(ucfirst(str_replace('_', ' ', $log['event_type']))) ?></div>
+                                    <div class="text-sm text-muted"><?= sanitize(mb_strimwidth($log['message'], 0, 60, '…')) ?></div>
                                 </td>
                                 <td><?= event_level_badge($log['event_level']) ?></td>
                                 <td class="text-sm text-muted"><?= time_ago($log['created_at']) ?></td>
@@ -303,7 +269,7 @@ include __DIR__ . '/../includes/header.php';
                     <tr><td class="text-muted" style="width:40%">Device Name</td><td style="font-weight:500"><?= sanitize($device['device_name']) ?></td></tr>
                     <tr><td class="text-muted">Device Code</td><td><?= sanitize($device['device_code']) ?></td></tr>
                     <tr><td class="text-muted">ESP32 ID</td><td><?= sanitize($device['esp32_identifier']) ?></td></tr>
-                    <tr><td class="text-muted">Status</td><td><?= status_badge($device['status']) ?></td></tr>
+                    <tr><td class="text-muted">Status</td><td><?= status_badge($device_status) ?></td></tr>
                     <tr><td class="text-muted">Firmware</td><td><?= sanitize($device['firmware_version'] ?: 'Unknown') ?></td></tr>
                     <tr><td class="text-muted">Last Seen</td><td><?= time_ago($device['last_seen_at']) ?></td></tr>
                 </table>
@@ -330,11 +296,12 @@ include __DIR__ . '/../includes/header.php';
             <table>
                 <thead>
                     <tr>
-                        <th>Started</th>
+                        <th>Authorized</th>
                         <th>Container</th>
-                        <th>Target</th>
-                        <th>Measured</th>
-                        <th>Duration</th>
+                        <th>Configured time</th>
+                        <th>Reported pump time</th>
+                        <th>Nominal target</th>
+                        <th>Historical measured volume</th>
                         <th>Stop Reason</th>
                         <th>Status</th>
                     </tr>
@@ -344,11 +311,12 @@ include __DIR__ . '/../includes/header.php';
                     <tr>
                         <td class="text-sm"><?= format_datetime($s['started_at']) ?></td>
                         <td><?= ($s['container_type'] ?? null) ? sanitize(ucfirst($s['container_type'])) : '—' ?></td>
+                        <td><?= timer_format_ms($s['configured_duration_ms'] ?? null) ?></td>
+                        <td><?= ($s['pump_elapsed_ms'] ?? null) !== null ? timer_format_ms($s['pump_elapsed_ms']) : (($s['duration_seconds'] ?? null) !== null ? (int)$s['duration_seconds'] . ' s (legacy)' : '—') ?></td>
                         <td><?= ($s['target_amount_ml'] ?? null) !== null ? (int)$s['target_amount_ml'] . ' mL' : '—' ?></td>
                         <td><?= (($s['measured_amount_ml'] ?? null)) !== null
                             ? (int)$s['measured_amount_ml'] . ' mL'
                             : (($s['amount_dispensed_ml'] ?? null) !== null ? (int)$s['amount_dispensed_ml'] . ' mL' : '—') ?></td>
-                        <td><?= $s['duration_seconds'] !== null ? $s['duration_seconds'] . 's' : '—' ?></td>
                         <td class="text-sm"><?= $s['stop_reason'] ? ucwords(str_replace('_', ' ', $s['stop_reason'])) : '—' ?></td>
                         <td><?= status_badge($s['status']) ?></td>
                     </tr>

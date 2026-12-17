@@ -86,6 +86,7 @@ try {
         'state' => [
             'protocol_version' => 2, 'presets' => timer_presets(),
             'can_dispense' => true,
+            'controller_status' => $live['controller_status'], 'controller_ready' => $live['controller_ready'],
             'sensor_status' => $live['telemetry_fresh'] ? ($live['_reading']['sensor_status'] ?? 'unavailable') : 'unavailable',
             'pump_elapsed_ms' => $live['telemetry_valid'] ? ($live['_reading']['pump_elapsed_ms'] ?? null) : null,
             'active_command_id' => $live['telemetry_valid'] ? ($live['_reading']['active_command_id'] ?? null) : null,

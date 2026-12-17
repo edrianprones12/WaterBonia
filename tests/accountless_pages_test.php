@@ -16,6 +16,7 @@ $pdo = new PDO('mysql:host=127.0.0.1;port=33287;dbname=waterbonia;charset=utf8mb
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
 ]);
+date_default_timezone_set('Asia/Manila'); // Match config/database.php.
 $pdo->exec('SET time_zone = ' . $pdo->quote(date('P')));
 $count = 0;
 function check(bool $ok, string $label): void {
@@ -136,4 +137,58 @@ check($alert['status'] === 'acknowledged' && $alert['acknowledged_by'] === null,
 check($status === 302 && row('SELECT status FROM alerts WHERE id=?', [$alert_id])['status'] === 'resolved', 'accountless alert resolve succeeds');
 check(row("SELECT user_id FROM activity_logs WHERE device_id=? AND event_type='alert_resolved' ORDER BY id DESC LIMIT 1", [$device_id])['user_id'] === null, 'alert activity actor is NULL');
 check((int)row('SELECT COUNT(*) AS n FROM users')['n'] === $users_before, 'historical account records preserved');
+
+// Timer settings reject obsolete controls and malformed changes without modifying data.
+[$status,$body]=request('/pages/settings.php');
+foreach (['low_water_threshold','default_water_capacity_ml','dispensing_timeout_seconds','device_offline_timeout_seconds','dispense_command_ttl_sec','timezone'] as $key) {
+    check(!str_contains($body,'name="setting_key" value="'.$key.'"'),'retired setting is not an editable control');
+    $before=row('SELECT setting_value FROM system_settings WHERE setting_key=?',[$key]);
+    [$status,$response]=request('/pages/settings.php',['csrf_token'=>$csrf,'setting_key'=>$key,'setting_value'=>'999']);
+    check($status===200 && str_contains($response,'not editable') && row('SELECT setting_value FROM system_settings WHERE setting_key=?',[$key])===$before,'retired setting POST leaves history intact');
+}
+foreach ([['container_cup_duration_seconds','1.5'],['container_cup_duration_seconds','31'],['container_tumbler_duration_seconds','-1'],['portal_device_id','2147483647'],['container_cup_target_ml','2.5e2']] as [$key,$value]) {
+    $before=row('SELECT setting_value FROM system_settings WHERE setting_key=?',[$key]);
+    [$status,$response]=request('/pages/settings.php',['csrf_token'=>$csrf,'setting_key'=>$key,'setting_value'=>$value]);
+    check($status===200 && clean_response($response) && !str_contains($response,'Setting updated successfully.') && row('SELECT setting_value FROM system_settings WHERE setting_key=?',[$key])===$before,'invalid setting rejected without changing data');
+}
+
+// Monitoring fixtures live only in this disposable DB, with no device token/network.
+sql('UPDATE system_settings SET setting_value=? WHERE setting_key=?',[(string)$device_id,'portal_device_id']);
+$boot=str_repeat('c',32);
+sql("UPDATE devices SET status='online',boot_id=?,last_heartbeat_at=NOW() WHERE id=?",[$boot,$device_id]);
+function visible_text(string $body): string { return trim(preg_replace('/\s+/u',' ',html_entity_decode(strip_tags(preg_replace('/<\/(?:td|th|div|strong|span|h[1-6]|p|li)>/i','$0 ',$body)),ENT_QUOTES|ENT_HTML5,'UTF-8'))); }
+function unknown_monitoring(): void {
+    foreach (['dashboard','dispensing','device-status'] as $page) {
+        [$status,$body]=request('/pages/'.$page.'.php');$text=visible_text($body);
+        check($status===200 && clean_response($body) && str_contains($text,'Pump Status Unknown') && str_contains($text,'Container Unknown'),$page.' never infers current readings from missing/stale/fault data');
+    }
+}
+unknown_monitoring();
+sql("INSERT INTO sensor_readings(device_id,water_level_percent,container_detected,cup_detected,pump_status,recorded_at) VALUES (?,77,1,1,1,DATE_SUB(NOW(),INTERVAL 1 DAY))",[$device_id]);
+sql("INSERT INTO sensor_readings(device_id,sensor_status,controller_status,boot_id,container_detected,cup_detected,pump_status,recorded_at) VALUES (?,'ok','busy',?,1,1,1,DATE_SUB(NOW(),INTERVAL 20 SECOND))",[$device_id,$boot]);
+$sample_id=(int)$pdo->lastInsertId();
+unknown_monitoring();
+sql("UPDATE sensor_readings SET recorded_at=NOW(),sensor_status='fault' WHERE id=?",[$sample_id]);
+unknown_monitoring();
+sql("UPDATE sensor_readings SET sensor_status='ok',boot_id=? WHERE id=?",[str_repeat('d',32),$sample_id]);
+unknown_monitoring();
+sql("UPDATE sensor_readings SET boot_id=?,pump_status=0,controller_status='hardware_locked',recorded_at=NOW() WHERE id=?",[$boot,$sample_id]);
+[$status,$body]=request('/pages/device-status.php');$text=visible_text($body);
+check($status===200 && str_contains($text,'Container Detected') && str_contains($text,'Hardware Locked'),'controller lock preserves fresh IR on monitoring page');
+[$status,$json]=request('/pages/dispenser-status.php');$state=json_decode($json,true)['state']??[];
+check($status===200 && ($state['container_detected']??null)===true && ($state['controller_ready']??null)===false && ($state['safety_blocked']??null)===true,'public status separates visible sensor from locked readiness');
+[$status,$body]=request('/pages/water-level.php');$text=visible_text($body);
+check($status===200 && str_contains($text,'Historical Water Levels') && str_contains($text,'77%') && !str_contains($text,'Current Water Level') && !str_contains($text,'Sufficient water'),'old reservoir reading stays historical');
+[$status,$body]=request('/pages/help.php');$text=visible_text($body);
+check($status===200 && str_contains($text,'Dispense Water') && !str_contains($text,'pump activates') && !str_contains($text,'Planned'),'Help describes the implemented button/timer workflow');
+// Different final outcomes today must not all count as completed; millisecond precision survives.
+sql("INSERT INTO dispensing_sessions(device_id,started_at,ended_at,status,container_type,target_amount_ml,configured_duration_ms,pump_elapsed_ms,duration_seconds,stop_reason) VALUES (?,NOW(),NOW(),'completed','cup',250,10000,10001,11,'duration_elapsed')",[$device_id]);
+sql("INSERT INTO dispensing_sessions(device_id,started_at,ended_at,status,container_type,target_amount_ml,configured_duration_ms,pump_elapsed_ms,duration_seconds,stop_reason) VALUES (?,NOW(),NOW(),'interrupted','cup',250,10000,6882,7,'container_removed')",[$device_id]);
+foreach (['dashboard','dispensing'] as $page) {
+    [$status,$body]=request('/pages/'.$page.'.php');$text=visible_text($body);
+    check($status===200 && str_contains($text,'Configured time') && str_contains($text,'Reported pump time') && str_contains($text,'10.001 s') && str_contains($text,'6.882 s') && !str_contains($text,'11 s'),$page.' preserves configured and actual timer evidence');
+    if($page==='dashboard') check((bool)preg_match("/Today's Dispensing 1 sessions completed today/u",$text),'dashboard counts only completed results today');
+}
+[$status,$body]=request('/pages/analytics.php');$text=visible_text($body);
+check($status===200 && str_contains($text,'Avg. Reported Pump Time 8.442 s') && str_contains($text,'Avg. Configured Time 10 s'),'analytics averages real milliseconds rather than rounded legacy durations');
 echo "PASS: {$count} isolated accountless full-page/session/CSRF/management checks. No live DB, dispensing request or hardware accessed.\n";

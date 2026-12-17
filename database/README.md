@@ -1,127 +1,54 @@
-# Timer integration update
+# WaterBonia database
 
-For an existing database, verify the installed schema before applying `timer_integration_migration.sql` **once**, after the original API, v2 dispensing, and execution-portal migrations. Export the live database first. Do not import `waterbonia.sql` over existing records. New presets are disabled at zero, and `portal_device_id` is unassigned at zero. See [the setup and rollback guide](../docs/timer-hardware-integration.md). The live schema was verified outside the restricted test environment, backed up, and migrated after the disposable migration/API checks passed. Do not reapply it on this installation.
+The PHP/PDO application uses MySQL/MariaDB database `waterbonia` (InnoDB, utf8mb4). The current hardware protocol is timer-based: IR presence, relay/pump state, controller readiness, and device-reported elapsed time. No new volume, reservoir, hand, or battery measurements are recorded.
 
-# WaterBonia Database
+## Migration order
 
-MySQL database for the WaterBonia IoT smart water dispenser system.
+For a fresh disposable or new installation, apply these files in order:
 
-**Database name:** `waterbonia`
-**Engine:** InnoDB | **Charset:** utf8mb4
+1. `waterbonia.sql`
+2. `api_migration.sql`
+3. `dispensing_v2_migration.sql`
+4. `execution_portal_migration.sql`
+5. `timer_integration_migration.sql`
+6. `controller_readiness_migration.sql`
 
----
+For an existing installation, inspect its schema, export a backup, and apply only missing migrations once. Never re-import the base schema over existing data or reapply an installed migration. The local installation already received the original timer migration; the readiness revision adds `sensor_readings.controller_status`. It preserves rows, user history, settings, tokens and durations. Check the deployment result before deciding whether the readiness migration is still needed.
 
-## Tables
+Deploy readiness-aware backend code after its migration and upload timer-2.1 firmware. Old firmware can still submit IR telemetry, but omitted controller readiness becomes `unavailable` and blocks new requests. It does not hide a fresh valid presence reading. See [commissioning and rollback](../docs/timer-hardware-integration.md).
 
-| Table | Purpose | Key source |
-|---|---|---|
-| `users` | Web application user accounts (admin, operator, viewer) | Web app |
-| `devices` | Registered ESP32 dispenser units | Web app / setup |
-| `sensor_readings` | Live telemetry from ESP32 sensors | ESP32 |
-| `dispensing_sessions` | One record per water dispensing operation | ESP32 |
-| `activity_logs` | Important system and device events | ESP32 + Web app |
-| `alerts` | Conditions requiring human attention | System / ESP32 |
-| `system_settings` | Configurable key-value settings | Web app |
-| `device_tokens` | API authentication tokens for ESP32 devices | API / Web app |
+Fresh-install Cup and Tumbler durations and assigned device ID default to zero, which disables dispensing. The commissioned local Cup 10-second / Tumbler 20-second settings are private database values; migrations do not export or overwrite them.
 
----
+## Tables and retained history
 
-## Relationships
-
-```
-users
-  ├─ activity_logs      (user_id, SET NULL on delete)
-  └─ alerts             (acknowledged_by, SET NULL on delete)
-  └─ system_settings    (updated_by, SET NULL on delete)
-
-devices
-  ├─ sensor_readings       (device_id, RESTRICT on delete)
-  ├─ dispensing_sessions   (device_id, RESTRICT on delete)
-  ├─ activity_logs         (device_id, SET NULL on delete)
-  ├─ alerts                (device_id, SET NULL on delete)
-  └─ device_tokens         (device_id, CASCADE on delete)
-```
-
-Historical records (sensor readings, dispensing sessions, activity logs, alerts) are **never cascade-deleted**. Removing a device sets referencing foreign keys to NULL in log/alert tables but does not erase history.
-
----
-
-## Data Origins
-
-### From ESP32 (via API)
-- `sensor_readings` — water level, cup/hand detection, pump status, battery
-- `dispensing_sessions` — session start/end, stop reason, water levels
-- `activity_logs` — device events (pump started, cup detected, errors, etc.)
-- `alerts` — low water, device offline, sensor/pump failures
-
-### From Web Application
-- `users` — account management
-- `devices` — device registration and configuration
-- `system_settings` — threshold values, system name, timezone
-- `activity_logs` — user-initiated config changes
-- `alerts` — manual acknowledgement/resolution
-
----
-
-## Historical Tables
-
-The following tables store historical data that must be preserved for reporting and auditing:
-
-- `sensor_readings` — raw sensor telemetry over time
-- `dispensing_sessions` — every dispensing operation
-- `activity_logs` — all significant events
-- `alerts` — all triggered alerts (active, acknowledged, resolved)
-
-These tables grow over time. Do not truncate or cascade-delete from them.
-
----
-
-## Importing via phpMyAdmin
-
-1. Open phpMyAdmin (`http://localhost/phpmyadmin`).
-2. Click the **Import** tab.
-3. Click **Choose File** and select `waterbonia.sql`.
-4. Ensure **Format** is set to **SQL**.
-5. Click **Go**.
-6. For API support, also import `api_migration.sql` (creates the `device_tokens` table and adds unique constraint on `esp32_identifier`).
-
-The main file creates the `waterbonia` database, all tables, indexes, constraints, and sample data.
-
----
-
-## Future PHP API Interaction
-
-The PHP backend should:
-
-- Use **PDO** with `PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION`.
-- Use **prepared statements** for every query.
-- Reference `devices.id` and `users.id` as integers; never trust client-supplied IDs.
-- Write to `sensor_readings` and `dispensing_sessions` using the ESP32 API endpoint.
-- Read from `system_settings` to configure threshold logic.
-- Log important actions to `activity_logs`.
-- Create rows in `alerts` when thresholds are breached.
-- Store **never** plaintext credentials in `users.password_hash` or any metadata column.
-- The ESP32 should send its `device_code` or `esp32_identifier` in API requests; the backend maps this to `devices.id`.
-
----
-
-## Security Notes
-
-| Field | Rule |
+| Table | Current purpose |
 |---|---|
-| `users.password_hash` | Must contain a bcrypt/argon2 hash. Never plaintext. |
-| `device_tokens.token_hash` | SHA-256 hash of the raw token. Raw token shown only once at generation. |
-| `devices.wifi_ssid` | SSID only. Never store Wi-Fi passwords in the database. |
-| `activity_logs.metadata` | JSON column. Never embed credentials or API keys. |
-| `system_settings.setting_value` | Never store secrets here. |
+| `users` | Historical account attribution only; the current application has no human accounts |
+| `devices` | Registered ESP32 units, boot identity, heartbeat and connection metadata |
+| `device_tokens` | SHA-256 hashes of ESP32 bearer tokens |
+| `sensor_readings` | Actual IR/pump/controller reports with boot, sequence and receipt time; old measurements retained |
+| `device_commands` | Immutable requested duration, nominal label, request identity, claim and operation result |
+| `dispensing_sessions` | Backend authorization, configured duration, device-reported pump time and explicit result |
+| `activity_logs` | Device and application events; new human actor IDs are NULL |
+| `alerts` | Active, acknowledged and resolved conditions; new acknowledgements have NULL actors |
+| `system_settings` | Active timer presets, assignment and display labels plus retained historical keys |
 
----
+Historical telemetry, sessions, logs, alerts and user references remain intact. Do not truncate them or delete old account rows just to remove sign-in. The web application no longer creates or authenticates human accounts.
 
-## Assumptions & Future Work
+`configured_duration_ms` is the command's saved runtime. `pump_elapsed_ms` is the device's monotonic elapsed interval. `started_at` is backend authorization time; `ended_at` and `result_received_at` are backend receipt times. Device wall-clock timestamps remain NULL without a verified clock. Backend authorization does not prove physical relay activation. Legacy `duration_seconds` remains for compatibility; timer reports use the precise millisecond field.
 
-- ESP32 firmware will POST sensor data to a PHP API endpoint.
-- The PHP API authenticates devices via Bearer tokens (SHA-256 hashed, stored in `device_tokens`).
-- Volume measurement (`amount_dispensed_ml`) is nullable — the hardware may not support it initially.
-- Battery monitoring is optional; `battery_percent` may remain NULL.
-- A cron job or background process will check `devices.last_seen_at` to auto-mark devices offline.
-- Device tokens are generated by admins via the web interface and shown only once.
+Old volume, water-level, hand and battery columns remain for historical records. Current timer writes leave unsupported measurements NULL. Nominal Cup/Tumbler mL values must never be copied into measured fields. Historical water measurements cannot establish the reservoir's current level.
+
+## Settings and safety
+
+Editable controls are assigned device, Cup/Tumbler whole seconds (0 disables; 1–30 enables), nominal mL labels, and stored system name. Tank thresholds, old timeouts and the unused timezone key remain in SQL for history, but are hidden and rejected by the current settings form. Heartbeat/command safety bounds are enforced by the current protocol and firmware.
+
+`controller_status` is ready/busy/hardware_locked/storage_fault/recovery_pending/unavailable. Fresh same-boot ready telemetry is required in addition to normal presence, pump-OFF, duration, expiry, alert and overlap checks. Missing readiness never grants execution permission.
+
+## Validation and security
+
+Run `python tests/run_timer_db_test.py` for migrations, protocol and full-page checks on disposable loopback services. Run `python tests/run_timer_http_test.py` for isolated outage/authentication checks. Do not use the retired volume test entry point against the live installation.
+
+The ESP32 communicates only with the PHP API; it never connects to MySQL. Keep device tokens/Wi-Fi passwords in ignored private firmware configuration, never in frontend code, SQL exports, settings or event metadata. Raw device tokens are displayed only once; only their hashes are stored. Database backups contain private data and belong outside the web root. Apache rules deny direct database-file downloads; verify equivalent protection on another web server.
+
+A rollback should first disable both durations and clear assignment while preserving columns and evidence. A full SQL restore replaces records created after the backup; export current data first and use maintenance. PHP/database rollback does not restore board firmware.

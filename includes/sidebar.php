@@ -7,11 +7,11 @@ $current = basename($_SERVER['SCRIPT_NAME'] ?? '', '.php');
 $nav_groups = [
     'MAIN' => [
         ['slug' => 'dashboard',   'label' => 'Dashboard',   'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>'],
-        ['slug' => 'water-level', 'label' => 'Water Level', 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 11-11.31 0z"/></svg>'],
         ['slug' => 'dispensing',  'label' => 'Dispensing',  'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>'],
         ['slug' => 'device-status','label' => 'Device Status','icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg>'],
     ],
     'MONITORING' => [
+        ['slug' => 'water-level', 'label' => 'Water History', 'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 11-11.31 0z"/></svg>'],
         ['slug' => 'activity-logs','label' => 'Activity Logs','icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'],
         ['slug' => 'alerts',      'label' => 'Alerts',      'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'],
         ['slug' => 'analytics',   'label' => 'Analytics',   'icon' => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>'],
@@ -25,11 +25,7 @@ $nav_groups = [
 ?>
 <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
-        <div class="brand-icon">💧</div>
-        <div class="brand-text">
-            <span class="brand-name">WATERBONIA</span>
-            <span class="brand-sub">Smart Water Dispenser</span>
-        </div>
+        <img class="brand-logo" src="<?= base_url('/assets/images/waterbonia-logo-dark.svg') ?>" width="200" height="60" alt="WaterBonia, Smart Water Dispenser">
     </div>
     <nav class="sidebar-nav">
         <?php foreach ($nav_groups as $group_label => $items): ?>

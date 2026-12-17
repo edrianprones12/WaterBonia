@@ -287,7 +287,7 @@ include __DIR__ . '/../includes/header.php';
                         </table>
                     </div>
 
-                    <div style="min-width:250px">
+                    <div style="flex:0 1 380px;min-width:250px">
                         <div style="font-weight:600;font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.05em">API Tokens</div>
                         <?php
                         $tokens = $device_tokens[$d['id']] ?? [];
@@ -298,8 +298,8 @@ include __DIR__ . '/../includes/header.php';
                             <div class="text-sm text-muted" style="margin-bottom:0.5rem">No tokens generated yet.</div>
                         <?php else: ?>
                             <?php foreach ($active_tokens as $t): ?>
-                            <div style="display:flex;justify-content:space-between;align-items:center;padding:0.3rem 0;border-bottom:1px solid var(--border-color)">
-                                <div>
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;padding:0.3rem 0;border-bottom:1px solid var(--border-color)">
+                                <div style="min-width:0;overflow-wrap:anywhere">
                                     <span class="badge badge-success">Active</span>
                                     <span class="text-sm" style="margin-left:0.3rem"><?= sanitize($t['token_name'] ?: 'default') ?></span>
                                     <span class="text-muted text-sm">(<?= time_ago($t['created_at']) ?>)</span>
@@ -316,7 +316,7 @@ include __DIR__ . '/../includes/header.php';
                             </div>
                             <?php endforeach; ?>
                             <?php foreach ($other_tokens as $t): ?>
-                            <div style="display:flex;justify-content:space-between;align-items:center;padding:0.3rem 0;border-bottom:1px solid var(--border-color)">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;padding:0.3rem 0;border-bottom:1px solid var(--border-color)">
                                 <div>
                                     <?= status_badge($t['status']) ?>
                                     <span class="text-sm" style="margin-left:0.3rem"><?= sanitize($t['token_name'] ?: 'default') ?></span>

@@ -3,7 +3,7 @@ require_once __DIR__ . '/timer.php';
 /**
  * Execution Portal safety/configuration shared by the web and device API.
  * Settings stay in system_settings; public selections only change the session.
- * A per-container selection is the dispensing cutoff in mL, not reservoir water.
+ * Current control uses timer presets. Volume helpers below preserve legacy history only.
  */
 
 function portal_integer(mixed $value): ?int
@@ -93,9 +93,11 @@ function portal_safety_reason(?array $device, ?array $reading, ?array $active, ?
     if (!$reading || !portal_fresh_timestamp($reading['recorded_at'] ?? null, portal_telemetry_timeout())) return 'Fresh device telemetry is required before dispensing.';
     if (!timer_sensor_valid($reading, $device)) return 'The container sensor is unavailable or has reported a fault.';
     if (isset($reading['device_id']) && (int)$reading['device_id'] !== (int)$device['id']) return 'Telemetry belongs to another device.';
-    if ($safety_alert) return 'A device or sensor safety error blocks dispensing.';
+    if ($safety_alert) return 'Dispensing is paused after a stopped operation or device error. Check the device, then resolve the alert in Dashboard > Alerts.';
     if ($active) return 'A dispensing operation is already active.';
     if ($queued) return 'A dispensing request is already queued or claimed.';
+    $controller_reason = timer_controller_message(timer_controller_status($reading));
+    if ($controller_reason !== null) return $controller_reason;
     if (!array_key_exists('pump_status', $reading) || !in_array($reading['pump_status'], [0, 1, '0', '1', false, true], true)) return 'Valid pump telemetry is required before dispensing.';
     if (!empty($reading['pump_status'])) return 'The physical pump is already running.';
     if (empty($reading['container_detected'])) return 'Place a container on the dispenser tray first.';
@@ -153,16 +155,16 @@ function portal_recent_activities(?int $device_id, int $limit = 25): array
         'container_selected' => ['Container selected', 'Completed', 'Container selection confirmed.'],
         'water_threshold_selected' => ['Historical threshold selected', 'Completed', 'A legacy threshold selection was recorded.'],
         'fill_volume_selected' => ['Fill amount selected', 'Completed', 'Dispensing cutoff selected.'],
-        'container_detected' => ['Container detected', 'Real', 'Container detected on the dispenser tray.'],
-        'container_removed' => ['Container removed', 'Real', 'Container removed from the dispenser tray.'],
+        'container_detected' => ['Container detected', 'Recorded', 'Container detected on the dispenser tray.'],
+        'container_removed' => ['Container removed', 'Recorded', 'Container removed from the dispenser tray.'],
         'dispensing_command_created' => ['Dispensing requested', 'Pending', 'A dispensing command was queued.'],
-        'dispensing_command_accepted' => ['Dispensing request accepted', 'Real', 'The device accepted the dispensing command.'],
-        'dispensing_started' => ['Dispensing started', 'Real', 'A physical dispensing session started.'],
+        'dispensing_command_accepted' => ['Dispensing request accepted', 'Recorded', 'The device accepted the dispensing command.'],
+        'dispensing_started' => ['Operation authorized', 'Recorded', 'The server authorized the operation; physical pump activation is not confirmed by this event.'],
         'dispensing_completed' => ['Dispensing completed', 'Completed', 'The device reported a completed dispensing session.'],
         'dispensing_interrupted' => ['Dispensing interrupted', 'Interrupted', 'The device reported an interrupted dispensing session.'],
         'dispensing_blocked' => ['Dispensing blocked', 'Blocked', 'A safety condition prevented the dispensing request.'],
         'device_offline' => ['Device offline', 'Warning', 'The physical dispenser stopped reporting.'],
-        'device_connected' => ['Device connected', 'Real', 'The physical dispenser reported a connection.'],
+        'device_connected' => ['Device connected', 'Recorded', 'The physical dispenser reported a connection.'],
         'sensor_error' => ['Sensor error', 'Error', 'A physical sensor reported an error.'],
         'device_error' => ['Device error', 'Error', 'The physical device reported an error.'],
         'command_expired' => ['Request expired', 'Warning', 'The device did not claim the queued request in time.'],
@@ -189,7 +191,7 @@ function portal_recent_activities(?int $device_id, int $limit = 25): array
         if (is_array($metadata) && isset($metadata['duration_ms'])) {
             $details = 'Configured time: ' . ((int)$metadata['duration_ms'] / 1000) . ' s; actual water volume not measured.';
             if (isset($metadata['pump_elapsed_ms'])) $details .= ' Reported pump time: ' . ((int)$metadata['pump_elapsed_ms'] / 1000) . ' s.';
-            if (isset($metadata['stop_reason'])) $details .= ' ' . str_replace('_', ' ', (string)$metadata['stop_reason']) . '.';
+            if (isset($metadata['stop_reason'])) $details .= ' ' . ucfirst(str_replace('_', ' ', (string)$metadata['stop_reason'])) . '.';
         }
         if (in_array($row['event_level'], ['error','critical'], true)) $status = 'Error';
         $created_at = (string)($row['created_at'] ?? '');

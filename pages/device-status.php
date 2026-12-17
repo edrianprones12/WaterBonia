@@ -7,13 +7,9 @@ require_once __DIR__ . '/../includes/functions.php';
 $page_title = 'Device Status';
 $device = get_active_device();
 
-$latest_reading = null;
-if ($device) {
-    $latest_reading = db_fetch(
-        "SELECT * FROM sensor_readings WHERE device_id = ? ORDER BY recorded_at DESC LIMIT 1",
-        [$device['id']]
-    );
-}
+$live = get_live_dispenser_state($device);
+$latest_reading = $live['_reading'];
+$device_status = !$device ? null : ($device['status'] === 'online' && !$live['device_online'] ? 'offline' : $device['status']);
 
 include __DIR__ . '/../includes/header.php';
 ?>
@@ -31,12 +27,12 @@ include __DIR__ . '/../includes/header.php';
 
 <div class="stats-grid mb-3">
     <div class="stat-card">
-        <div class="stat-icon <?= $device['status'] === 'online' ? 'green' : 'gray' ?>">
-            <?= $device['status'] === 'online' ? '🟢' : ($device['status'] === 'maintenance' ? '🔧' : '⚫') ?>
+        <div class="stat-icon <?= $live['device_online'] ? 'green' : 'gray' ?>">
+            <?= $live['device_online'] ? '🟢' : ($device_status === 'maintenance' ? '🔧' : '⚫') ?>
         </div>
         <div class="stat-content">
             <div class="stat-label">Device Status</div>
-            <div class="stat-value" style="font-size:1.1rem"><?= status_badge($device['status']) ?></div>
+            <div class="stat-value" style="font-size:1.1rem"><?= status_badge($device_status) ?></div>
         </div>
     </div>
     <div class="stat-card">
@@ -72,7 +68,7 @@ include __DIR__ . '/../includes/header.php';
                 <tr><td class="text-muted">Device Code</td><td><code><?= sanitize($device['device_code']) ?></code></td></tr>
                 <tr><td class="text-muted">ESP32 Identifier</td><td><code><?= sanitize($device['esp32_identifier']) ?></code></td></tr>
                 <tr><td class="text-muted">Location</td><td><?= sanitize($device['location'] ?: 'Not specified') ?></td></tr>
-                <tr><td class="text-muted">Status</td><td><?= status_badge($device['status']) ?></td></tr>
+                <tr><td class="text-muted">Status</td><td><?= status_badge($device_status) ?></td></tr>
                 <tr><td class="text-muted">Firmware Version</td><td><?= sanitize($device['firmware_version'] ?: 'Unknown') ?></td></tr>
                 <tr><td class="text-muted">IP Address</td><td><?= sanitize($device['ip_address'] ?: 'Not connected') ?></td></tr>
                 <tr><td class="text-muted">Wi-Fi SSID</td><td><?= sanitize($device['wifi_ssid'] ?: 'Not configured') ?></td></tr>
@@ -83,24 +79,17 @@ include __DIR__ . '/../includes/header.php';
     </div>
 
     <div class="card">
-        <div class="card-header"><h3>Latest Sensor Data</h3></div>
+        <div class="card-header"><h3>Current Hardware State</h3></div>
         <div class="card-body">
-            <?php if ($latest_reading): ?>
                 <table style="width:100%">
-                    <tr><td class="text-muted" style="width:40%">Water Level</td><td><?= $latest_reading['water_level_percent'] !== null ? $latest_reading['water_level_percent'] . '%' : '—' ?></td></tr>
-                    <tr><td class="text-muted">Container Detected</td><td><?= !empty($latest_reading['container_detected']) || !empty($latest_reading['cup_detected']) ? 'Yes' : 'No' ?></td></tr>
-                    <tr><td class="text-muted">Hand (diagnostic)</td><td><?= !empty($latest_reading['hand_detected']) ? 'Yes' : 'No' ?></td></tr>
-                    <tr><td class="text-muted">Pump Status</td><td><?= $latest_reading['pump_status'] ? 'ON' : 'OFF' ?></td></tr>
-                    <tr><td class="text-muted">Battery</td><td><?= $latest_reading['battery_percent'] !== null ? $latest_reading['battery_percent'] . '%' : '—' ?></td></tr>
-                    <tr><td class="text-muted">Recorded At</td><td><?= format_datetime($latest_reading['recorded_at']) ?></td></tr>
+                    <tr><td class="text-muted" style="width:40%">Container</td><td><?= $live['container_detected'] === null ? 'Unknown' : ($live['container_detected'] ? 'Detected' : 'Not Detected') ?></td></tr>
+                    <tr><td class="text-muted">Pump Status</td><td><?= $live['pump_status'] === null ? 'Unknown' : ($live['pump_status'] ? 'ON' : 'OFF') ?></td></tr>
+                    <tr><td class="text-muted">Controller</td><td><?= sanitize(ucwords(str_replace('_', ' ', $live['controller_status'] ?? 'unavailable'))) ?></td></tr>
+                    <tr><td class="text-muted">Latest sample</td><td><?= format_datetime($latest_reading['recorded_at'] ?? null) ?></td></tr>
+                    <tr><td class="text-muted">Sample validity</td><td><?= $live['telemetry_valid'] ? 'Fresh device report' : 'Unavailable, stale or invalid — current readings unknown' ?></td></tr>
                 </table>
-            <?php else: ?>
-                <div class="empty-state" style="padding:1.5rem">
-                    <div class="empty-icon">📊</div>
-                    <div class="empty-title">No Sensor Data</div>
-                    <div class="empty-desc">The device has not sent any sensor readings yet.</div>
-                </div>
-            <?php endif; ?>
+                <p class="text-sm text-muted mt-2"><?= sanitize($live['safety_message'] ?? 'Device is ready for a timed dispensing request.') ?></p>
+                <p class="text-sm text-muted mt-2">The timer controller reports container presence and relay state. Water volume, reservoir level, hand detection and battery measurement are not fitted.</p>
         </div>
     </div>
 </div>

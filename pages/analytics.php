@@ -13,8 +13,11 @@ $device_id = $device ? $device['id'] : null;
 $dispensing_total = $device_id ? db_count("SELECT COUNT(*) FROM dispensing_sessions WHERE device_id = ?", [$device_id]) : 0;
 $dispensing_completed = $device_id ? db_count("SELECT COUNT(*) FROM dispensing_sessions WHERE device_id = ? AND status = 'completed'", [$device_id]) : 0;
 $dispensing_avg_duration = $device_id
-    ? db_fetch("SELECT AVG(duration_seconds) as avg_dur FROM dispensing_sessions WHERE device_id = ? AND duration_seconds IS NOT NULL", [$device_id])
+    ? db_fetch("SELECT AVG(pump_elapsed_ms) as avg_ms, AVG(configured_duration_ms) as configured_ms FROM dispensing_sessions WHERE device_id = ? AND pump_elapsed_ms IS NOT NULL", [$device_id])
     : null;
+$timer_outcomes = $device_id
+    ? db_fetch_all("SELECT status, COUNT(*) as cnt FROM dispensing_sessions WHERE device_id = ? AND configured_duration_ms IS NOT NULL GROUP BY status", [$device_id])
+    : [];
 
 // Container-type stats (v2)
 $cups_count = $device_id
@@ -27,10 +30,10 @@ $volume_stats = $device_id
     ? db_fetch("SELECT SUM(COALESCE(measured_amount_ml, amount_dispensed_ml)) as total_ml,
                        AVG(COALESCE(measured_amount_ml, amount_dispensed_ml)) as avg_ml
                   FROM dispensing_sessions
-                 WHERE device_id = ? AND status = 'completed'", [$device_id])
+                 WHERE device_id = ? AND status = 'completed' AND configured_duration_ms IS NULL", [$device_id])
     : null;
 
-// Water level stats
+// Historical reservoir data is retained separately from the timer controller.
 $water_stats = $device_id
     ? db_fetch("SELECT AVG(water_level_percent) as avg_level, MIN(water_level_percent) as min_level, MAX(water_level_percent) as max_level FROM sensor_readings WHERE device_id = ? AND water_level_percent IS NOT NULL", [$device_id])
     : null;
@@ -43,16 +46,17 @@ $alerts_by_type = db_fetch_all("SELECT alert_type, COUNT(*) as cnt FROM alerts G
 
 // Dispensing last 7 days
 $dispensing_by_day = $device_id
-    ? db_fetch_all("SELECT DATE(started_at) as day, COUNT(*) as cnt FROM dispensing_sessions WHERE device_id = ? AND started_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY) GROUP BY DATE(started_at) ORDER BY day", [$device_id])
+    ? db_fetch_all("SELECT DATE(started_at) as day, COUNT(*) as cnt FROM dispensing_sessions WHERE device_id = ? AND started_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY) GROUP BY DATE(started_at) ORDER BY day", [$device_id])
     : [];
+$counts_by_day = array_column($dispensing_by_day, 'cnt', 'day');
+$last_seven_days = [];
+for ($offset = 6; $offset >= 0; $offset--) {
+    $day = date('Y-m-d', strtotime("-{$offset} days"));
+    $last_seven_days[date('M d', strtotime($day))] = (int)($counts_by_day[$day] ?? 0); // Show quiet days as zero.
+}
 
 // Device availability
-$device_stats = db_fetch_all("SELECT status, COUNT(*) as cnt FROM devices GROUP BY status");
-
-// Sensor readings last 24h
-$sensor_trend = $device_id
-    ? db_fetch_all("SELECT water_level_percent, recorded_at FROM sensor_readings WHERE device_id = ? AND water_level_percent IS NOT NULL AND recorded_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR) ORDER BY recorded_at", [$device_id])
-    : [];
+$device_stats = db_fetch_all("SELECT CASE WHEN status='online' AND (last_heartbeat_at IS NULL OR last_heartbeat_at < DATE_SUB(NOW(),INTERVAL 30 SECOND) OR last_heartbeat_at > DATE_ADD(NOW(),INTERVAL 5 SECOND)) THEN 'offline' ELSE status END as status, COUNT(*) as cnt FROM devices GROUP BY 1");
 
 include __DIR__ . '/../includes/header.php';
 ?>
@@ -80,16 +84,17 @@ include __DIR__ . '/../includes/header.php';
     <div class="stat-card">
         <div class="stat-icon yellow">⏱</div>
         <div class="stat-content">
-            <div class="stat-label">Avg. Duration</div>
-            <div class="stat-value"><?= $dispensing_avg_duration && $dispensing_avg_duration['avg_dur'] ? round($dispensing_avg_duration['avg_dur'], 1) . 's' : '—' ?></div>
+            <div class="stat-label">Avg. Reported Pump Time</div>
+            <div class="stat-value"><?= $dispensing_avg_duration && $dispensing_avg_duration['avg_ms'] !== null ? timer_format_ms((int)round($dispensing_avg_duration['avg_ms'])) : '—' ?></div>
+            <div class="stat-sub">Timer operations with device results</div>
         </div>
     </div>
     <div class="stat-card">
-        <div class="stat-icon blue">💧</div>
+        <div class="stat-icon blue">⏱</div>
         <div class="stat-content">
-            <div class="stat-label">Avg. Water Level</div>
-            <div class="stat-value"><?= $water_stats && $water_stats['avg_level'] ? round($water_stats['avg_level']) . '%' : '—' ?></div>
-            <div class="stat-sub"><?= $water_stats && $water_stats['min_level'] !== null ? $water_stats['min_level'] . '% – ' . $water_stats['max_level'] . '%' : 'No data' ?></div>
+            <div class="stat-label">Avg. Configured Time</div>
+            <div class="stat-value"><?= $dispensing_avg_duration && $dispensing_avg_duration['configured_ms'] !== null ? timer_format_ms((int)round($dispensing_avg_duration['configured_ms'])) : '—' ?></div>
+            <div class="stat-sub">For the same reported timer operations</div>
         </div>
     </div>
     <div class="stat-card">
@@ -97,7 +102,7 @@ include __DIR__ . '/../includes/header.php';
         <div class="stat-content">
             <div class="stat-label">Cup Sessions</div>
             <div class="stat-value"><?= $cups_count ?></div>
-            <div class="stat-sub">target <?= container_target_ml('cup') ?> mL</div>
+            <div class="stat-sub">Current preset: <?= timer_duration_ms('cup') === null ? 'Disabled' : timer_format_ms(timer_duration_ms('cup')) ?></div>
         </div>
     </div>
     <div class="stat-card">
@@ -105,15 +110,15 @@ include __DIR__ . '/../includes/header.php';
         <div class="stat-content">
             <div class="stat-label">Tumbler Sessions</div>
             <div class="stat-value"><?= $tumblers_count ?></div>
-            <div class="stat-sub">target <?= container_target_ml('tumbler') ?> mL</div>
+            <div class="stat-sub">Current preset: <?= timer_duration_ms('tumbler') === null ? 'Disabled' : timer_format_ms(timer_duration_ms('tumbler')) ?></div>
         </div>
     </div>
     <div class="stat-card">
         <div class="stat-icon green">⚖</div>
         <div class="stat-content">
-            <div class="stat-label">Total Measured Volume</div>
+            <div class="stat-label">Historical Measured Volume</div>
             <div class="stat-value"><?= $volume_stats && $volume_stats['total_ml'] !== null ? number_format((float)$volume_stats['total_ml']) . ' mL' : '—' ?></div>
-            <div class="stat-sub"><?= $volume_stats && $volume_stats['avg_ml'] !== null ? 'avg ' . round((float)$volume_stats['avg_ml']) . ' mL/session' : 'load-cell data' ?></div>
+            <div class="stat-sub">Legacy measurements only; timer operations measure no volume</div>
         </div>
     </div>
 </div>
@@ -122,14 +127,31 @@ include __DIR__ . '/../includes/header.php';
     <div class="card">
         <div class="card-header"><h3>Dispensing Activity (Last 7 Days)</h3></div>
         <div class="card-body">
-            <div class="chart-container"><canvas id="dispensingChart"></canvas></div>
+            <div class="chart-container"><canvas id="dispensingChart" role="img" aria-label="Dispensing sessions per day: <?= sanitize(implode(', ', array_map(fn($d, $n) => "$d $n", array_keys($last_seven_days), $last_seven_days))) ?>"></canvas></div>
         </div>
     </div>
     <div class="card">
-        <div class="card-header"><h3>Water-Level Trend (24h)</h3></div>
+        <div class="card-header"><h3>Timer Operation Results</h3></div>
         <div class="card-body">
-            <div class="chart-container"><canvas id="waterTrendChart"></canvas></div>
+            <?php if (!$timer_outcomes): ?>
+                <p class="text-muted">No timer operations recorded.</p>
+            <?php else: ?>
+                <?php foreach ($timer_outcomes as $outcome): ?>
+                <div style="display:flex;justify-content:space-between;padding:0.5rem 0;border-bottom:1px solid var(--border-color)">
+                    <span><?= status_badge($outcome['status']) ?></span><strong><?= (int)$outcome['cnt'] ?></strong>
+                </div>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            <p class="text-sm text-muted mt-2">Completed means the device reported its timer elapsed. Interrupted and failed results remain separate.</p>
         </div>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header"><h3>Historical Reservoir Measurements</h3><a class="text-sm" href="<?= base_url('/pages/water-level.php') ?>">View history →</a></div>
+    <div class="card-body">
+        <p>Historical average: <strong><?= $water_stats && $water_stats['avg_level'] !== null ? round((float)$water_stats['avg_level'], 1) . '%' : '—' ?></strong></p>
+        <p class="text-sm text-muted">The current hardware has no reservoir sensor. These retained readings do not describe the current water supply.</p>
     </div>
 </div>
 
@@ -194,14 +216,10 @@ include __DIR__ . '/../includes/header.php';
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Dispensing by day
-    var dLabels = <?= json_encode(array_map(fn($r) => date('M d', strtotime($r['day'])), $dispensing_by_day)) ?>;
-    var dData = <?= json_encode(array_map(fn($r) => $r['cnt'], $dispensing_by_day)) ?>;
-    WBChart.line('dispensingChart', dLabels, dData, { color: '#16a34a', height: 200 });
+    var dLabels = <?= json_encode(array_keys($last_seven_days)) ?>;
+    var dData = <?= json_encode(array_values($last_seven_days)) ?>;
+    WBChart.bar('dispensingChart', dLabels, dData, { color: '#1667b7' });
 
-    // Water trend
-    var wLabels = <?= json_encode(array_map(fn($r) => date('H:i', strtotime($r['recorded_at'])), $sensor_trend)) ?>;
-    var wData = <?= json_encode(array_map(fn($r) => $r['water_level_percent'], $sensor_trend)) ?>;
-    WBChart.line('waterTrendChart', wLabels, wData, { color: '#0284c7', height: 200 });
 });
 </script>
 

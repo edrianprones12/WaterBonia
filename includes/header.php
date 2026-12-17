@@ -11,7 +11,8 @@ $page_title = $page_title ?? 'Dashboard';
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WaterBonia - <?= sanitize($page_title) ?></title>
-    <link rel="stylesheet" href="<?= base_url('/assets/css/style.css') ?>">
+    <link rel="icon" type="image/svg+xml" href="<?= base_url('/assets/images/waterbonia-icon.svg') ?>">
+    <link rel="stylesheet" href="<?= base_url('/assets/css/style.css?v=' . filemtime(__DIR__ . '/../assets/css/style.css')) ?>">
 </head>
 <body>
 <div class="app-layout">

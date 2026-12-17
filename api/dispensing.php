@@ -50,7 +50,7 @@ function handle_dispensing_complete(array $auth): void {
             'pump_elapsed_ms'=>$elapsed,'stop_reason'=>$reason,'amount_dispensed_ml'=>null,'measured_amount_ml'=>null,'water_level_after'=>null],'id=? AND status=?',[$session['id'],'started']);
         $result=$status==='interrupted'?'stopped':$status;
         db_update('device_commands',['status'=>$result,'completed_at'=>date('Y-m-d H:i:s'),'reject_reason'=>$status==='completed'?null:$reason],'id=?',[$id]);
-        log_event($auth['device_id'],$cmd['user_id'],$status==='completed'?'dispensing_completed':'dispensing_interrupted',$status==='failed'?'error':'info',
+        log_event($auth['device_id'],$cmd['user_id'],$status==='completed'?'dispensing_completed':'dispensing_interrupted',match($status) {'failed'=>'error','interrupted'=>'warning',default=>'info'},
             "Device reported timed operation {$result}: {$reason}; pump elapsed {$elapsed} ms. Volume not measured.",
             ['command_id'=>$id,'session_id'=>(int)$session['id'],'container_type'=>$cmd['container_type'],'duration_ms'=>(int)$cmd['duration_ms'],'pump_elapsed_ms'=>$elapsed,'stop_reason'=>$reason,'mode'=>'hardware']);
         if($status!=='completed') create_alert($auth['device_id'],'dispensing_interrupted','warning','Timed operation stopped',str_replace('_',' ',$reason));

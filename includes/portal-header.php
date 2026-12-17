@@ -24,13 +24,14 @@ $portal_navigation_items = [
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WaterBonia - <?= sanitize($page_title) ?></title>
+    <link rel="icon" type="image/svg+xml" href="<?= base_url('/assets/images/waterbonia-icon.svg') ?>">
     <link rel="stylesheet" href="<?= base_url('/assets/css/style.css?v=' . filemtime(__DIR__ . '/../assets/css/style.css')) ?>">
 </head>
 <body class="portal-body">
 <a class="portal-skip-link" href="#execution-main">Skip to content</a>
 <div class="portal-layout">
     <aside class="portal-navigation" id="portal-navigation" aria-label="WaterBonia navigation">
-        <div class="portal-navigation-brand"><span class="portal-navigation-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="25" height="25" fill="currentColor"><path d="M12 2c3 5 7 9 7 13a7 7 0 0 1-14 0c0-4 4-8 7-13Z"/></svg></span><strong>WATERBONIA</strong><span>Water Dispensing System</span></div>
+        <div class="portal-navigation-brand"><img class="brand-logo" src="<?= base_url('/assets/images/waterbonia-logo-dark.svg') ?>" width="200" height="60" alt="WaterBonia, Smart Water Dispenser"></div>
         <?php foreach (['desktop', 'mobile'] as $portal_navigation_surface): ?>
         <?php if ($portal_navigation_surface === 'mobile'): ?><details class="portal-navigation-mobile"><summary><span>Sections</span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg></summary><?php endif; ?>
         <nav class="portal-navigation-links <?= $portal_navigation_surface === 'desktop' ? 'portal-navigation-desktop' : '' ?>" aria-label="WaterBonia sections">

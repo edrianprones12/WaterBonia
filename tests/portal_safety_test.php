@@ -37,7 +37,7 @@ $settings['container_cup_fill_min_ml'] = '150';
 check(portal_selected_thresholds()['cup'] === 250, 'session selection revalidates');
 $settings = [];
 $device = ['id' => 7, 'status' => 'online', 'last_seen_at' => date('Y-m-d H:i:s'), 'last_heartbeat_at' => date('Y-m-d H:i:s'), 'boot_id' => 'abc'];
-$reading = ['sensor_status' => 'ok', 'boot_id' => 'abc', 'device_id' => 7, 'recorded_at' => date('Y-m-d H:i:s'), 'water_level_percent' => null, 'container_detected' => 1, 'cup_detected' => 0, 'pump_status' => 0];
+$reading = ['sensor_status' => 'ok', 'controller_status'=>'ready', 'boot_id' => 'abc', 'device_id' => 7, 'recorded_at' => date('Y-m-d H:i:s'), 'water_level_percent' => null, 'container_detected' => 1, 'cup_detected' => 0, 'pump_status' => 0];
 check(portal_safety_reason($device, $reading, null, null, false, [], 137) === null, 'fresh telemetry needs no level sensor');
 foreach ([null, '0', '10', '101', 'invalid'] as $legacy_water) check(portal_safety_reason($device, array_replace($reading, ['water_level_percent' => $legacy_water]), null, null, false, [], 137) === null, 'legacy water never gates fill');
 $stale = array_replace($reading, ['recorded_at' => date('Y-m-d H:i:s', time() - 31)]);

@@ -12,13 +12,15 @@ IR arrival must stabilize for 100 ms; removal stops the pump immediately on the 
 
 The local safety task controls the relay independently of synchronous networking. It stops for absence, errors, configured duration, or the hard 30-second limit. Network loss never extends the timer. No serial pump-on command or local simulation exists in this sketch. Pending results and execution intent are journaled in NVS; reboot aborts instead of resuming. An unreadable/unacknowledged journal locks new commands.
 
-See [commissioning, API contracts, tests and rollback](../docs/timer-hardware-integration.md). The user uploaded this firmware during commissioning on COM7. The assistant only compiles; it does not automatically upload or issue pump commands.
+See [commissioning, API contracts, tests and rollback](../docs/timer-hardware-integration.md). The user uploaded the earlier timer-2.0 firmware during commissioning on COM7. This timer-2.1 revision requires a new user upload after the controller-readiness migration and backend update. The assistant only compiles; it does not automatically upload or issue pump commands.
+
+The new telemetry `controller_status` separates controller readiness from IR health: `ready`, `busy`, `hardware_locked`, `storage_fault`, `recovery_pending`, or `unavailable`. A sensor-only or recovery-locked device can report actual container presence while the website blocks dispensing. Older firmware without this field appears unavailable for new operations until updated. An unresolved journal remains a lock, not permission to erase recovery data.
 
 ## Sensor-only commissioning
 
 Set `WB_SENSOR_VERIFIED true` only after verifying the IR connection and detection polarity. Keep `WB_HARDWARE_VERIFIED false` to report the actual sensor without configuring the relay or retrieving dispensing commands. The local commissioning configuration uses GPIO18, active LOW; relay GPIO23 is active LOW based on the user's bench observations. In sensor-only mode pump control remains disabled, and the pump must stay physically disconnected during these uploads. The local installation subsequently enabled verified relay control after the user confirmed a 5V supply and idle-OFF behavior; this private configuration is not committed. Serial Monitor at 115200 reports accepted IR state changes. Firmware compilation is not a physical sensor test.
 
-The HTTP transport objects now outlive HTTPClient during cleanup, preventing a dangling transport pointer. The earlier networking crash must still be monitored on the device; its root cause has not been conclusively established.
+The HTTP transport objects outlive HTTPClient during cleanup, preventing a dangling transport pointer. The earlier networking crash must still be monitored on the device; its root cause has not been conclusively established.
 
 ## Response timeout diagnostics
 

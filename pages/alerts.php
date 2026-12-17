@@ -69,6 +69,10 @@ $base_url = base_url('/pages/alerts.php?' . http_build_query(array_filter(['stat
 include __DIR__ . '/../includes/header.php';
 ?>
 
+<?php $blocking_device = get_active_device(); if ($blocking_device && portal_device_safety_alert((int)$blocking_device['id'])): ?>
+<div class="alert alert-danger" role="status"><strong>Dispensing is paused.</strong> Check the device and confirm the pump is OFF, then press Resolve on the open alert. Acknowledge alone does not allow dispensing again.</div>
+<?php endif; ?>
+
 <div class="stats-grid mb-3">
     <div class="stat-card">
         <div class="stat-icon red">🔴</div>
@@ -128,7 +132,7 @@ include __DIR__ . '/../includes/header.php';
                     <select name="type" class="form-control">
                         <option value="">All</option>
                         <?php foreach ($alert_types as $at): ?>
-                            <option value="<?= sanitize($at['alert_type']) ?>" <?= $filter_type === $at['alert_type'] ? 'selected' : '' ?>><?= sanitize($at['alert_type']) ?></option>
+                            <option value="<?= sanitize($at['alert_type']) ?>" <?= $filter_type === $at['alert_type'] ? 'selected' : '' ?>><?= sanitize(ucfirst(str_replace('_', ' ', $at['alert_type']))) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -161,7 +165,7 @@ include __DIR__ . '/../includes/header.php';
                             <th>Triggered</th>
                             <th>Acknowledged</th>
                             <th>Resolved</th>
-                            <th>Actions</th>
+                            <th class="col-actions">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -169,11 +173,11 @@ include __DIR__ . '/../includes/header.php';
                         <tr>
                             <td>
                                 <div style="font-weight:500"><?= sanitize($a['title']) ?></div>
-                                <div class="text-sm text-muted"><?= sanitize(mb_strimwidth($a['message'], 0, 50, '…')) ?></div>
+                                <div class="text-sm text-muted"><?= sanitize(mb_strimwidth(ucfirst($a['message']), 0, 50, '…')) ?></div>
                             </td>
                             <td class="text-sm"><?= $a['device_name'] ? sanitize($a['device_name']) : 'System' ?></td>
                             <td><?= status_badge($a['severity']) ?></td>
-                            <td><?= status_badge($a['status']) ?></td>
+                            <td><?= $a['status'] === 'active' ? '<span class="badge badge-danger">Active</span>' : status_badge($a['status']) ?></td>
                             <td class="text-sm"><?= format_datetime($a['triggered_at']) ?></td>
                             <td class="text-sm">
                                 <?php if ($a['acknowledged_at']): ?>
@@ -182,15 +186,14 @@ include __DIR__ . '/../includes/header.php';
                                 <?php else: ?>—<?php endif; ?>
                             </td>
                             <td class="text-sm"><?= $a['resolved_at'] ? format_datetime($a['resolved_at']) : '—' ?></td>
-                            <td>
-
+                            <td class="col-actions"><div class="row-actions">
                                     <?php if ($a['status'] === 'active'): ?>
                                         <?= alert_action_button($a['id'], 'acknowledge', 'Acknowledge') ?>
                                     <?php endif; ?>
                                     <?php if (in_array($a['status'], ['active', 'acknowledged'])): ?>
                                         <?= alert_action_button($a['id'], 'resolve', 'Resolve') ?>
                                     <?php endif; ?>
-                            </td>
+                            </div></td>
                         </tr>
                         <?php endforeach; ?>
                     </tbody>
